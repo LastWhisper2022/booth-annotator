@@ -1,10 +1,10 @@
 /// <reference types="vite/client" />
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Stage, Layer, Image as Picture, Arrow, Rect, Text, Circle, Group } from 'react-konva'
 import { appendSlides, photoFont, labelWidth, labelEdge, type LabelLanguage, type LabelTexts, type Mark, type Point } from './ppt'
-import { decodePhoto, loadProject, saveProject, type Material, type MaterialSelection, type Photo, type Project } from './project'
+import { decodePhoto, hasPreviousDraft, loadProject, saveProject, switchDraft, type Material, type MaterialSelection, type Photo, type Project } from './project'
 import { emptyFront, emptyPage, type LayoutCanvas, type Front, type GalleryImage, type DeviceType, type DeviceSize } from './deck'
 import { canvasOrder, layoutCanvases } from './canvases'
 import { FrontEditor } from './front-editor'
@@ -13,7 +13,7 @@ import { Theme } from '@radix-ui/themes/components/theme'
 import '@radix-ui/themes/styles.css'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
 import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CounterClockwiseClockIcon,
-  Cross2Icon, DownloadIcon, EnterFullScreenIcon, HandIcon, Pencil2Icon, PlusIcon, ReaderIcon,
+  Cross2Icon, DownloadIcon, FileTextIcon, EnterFullScreenIcon, HandIcon, Pencil2Icon, PlusIcon, ReaderIcon,
   ReloadIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from '@radix-ui/react-icons'
 import './style.css'
 
@@ -35,6 +35,7 @@ const termTexts = ({ zh, zhHant, en }: Material): LabelTexts => ({
 const localize = (mark: Mark, language: LabelLanguage): Mark => ({
   ...mark, text: mark.texts?.[language] || mark.texts?.en || mark.text,
 })
+const PdfImport = lazy(() => import('./pdf-import'))
 const base = import.meta.env.BASE_URL
 const builtIn = materials.map(([zh, en, aliases]) => ({ zh, zhHant: traditionalNames[zh], en, aliases }))
 const newProject = (name: string): Project => ({
@@ -71,6 +72,11 @@ function App() {
     project?.active || order[0]
   const frontPage = layouts.find(item => item.id === currentCanvas)
   const canvasHistory = frontPage && canvasHistories.current.get(frontPage.id)
+  const [pdfFile, setPdfFile] = useState<File>()
+  const [importingPdf, setImportingPdf] = useState(false)
+  const pdfInput = useRef<HTMLInputElement>(null)
+  const [previousDraft, setPreviousDraft] = useState(false)
+  const [exported, setExported] = useState<string>()
   const [exportName, setExportName] = useState<string>()
   const [lexicon, setLexicon] = useState(false)
   const [canvasListCollapsed, setCanvasListCollapsed] = useState(false)
@@ -88,6 +94,7 @@ function App() {
   const [drag, setDrag] = useState<{ id: string; label?: Point; tip?: Point }>()
   const [picker, setPicker] = useState<{ tip: Point; id?: string; reuse?: MaterialSelection }>()
   const [query, setQuery] = useState('')
+  const [legacyMarkMode, setLegacyMarkMode] = useState(false)
   const [locked, setLocked] = useState<Pick<Mark, 'text' | 'texts'>>()
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -137,6 +144,7 @@ function App() {
       setProject(initial)
     }
     void initialize()
+    void hasPreviousDraft().then(setPreviousDraft, () => {})
   }, [])
   useEffect(() => {
     if (!project) return
@@ -185,6 +193,7 @@ function App() {
   useEffect(() => {
     setSelected('')
     setPicker(undefined)
+    setLegacyMarkMode(false)
     setDrag(undefined)
     setPan({ x: 0, y: 0 })
     setZoom(1)
@@ -195,7 +204,7 @@ function App() {
       if (target.closest?.('dialog')) return
       if (event.key === 'Escape') {
         if (picker) setPicker(undefined)
-        else { setLocked(undefined); setPanning(false); setSelected('') }
+        else { setLocked(undefined); setLegacyMarkMode(false); setPanning(false); setSelected('') }
       }
       if (target.closest?.('input, textarea, [contenteditable]')) return
       const key = event.key.toLowerCase()
@@ -251,12 +260,16 @@ function App() {
     setProject(previous => previous && { ...previous, canvas: id,
       active: previous.photos.some(photo => photo.id === id) ? id : previous.active })
   }
-  function addCanvas() {
-    const item: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 ' + (order.length + 1), page: emptyPage }
+  function addCanvases(items: LayoutCanvas[]) {
     setProject(previous => previous && {
-      ...previous, layouts: [...layoutCanvases(previous), item], order: [...canvasOrder(previous), item.id], canvas: item.id,
+      ...previous, layouts: [...layoutCanvases(previous), ...items], order: [...canvasOrder(previous), ...items.map(item => item.id)],
+      canvas: items[0].id,
     })
   }
+  function addCanvas() {
+    addCanvases([{ id: crypto.randomUUID(), name: '画布 ' + (order.length + 1), page: emptyPage }])
+  }
+  function choosePdf() { pdfInput.current?.click() }
   function moveCanvas(id: string, to: number) {
     setProject(previous => {
       if (!previous) return previous
@@ -333,8 +346,31 @@ function App() {
       }
       const pageIds = [...basePages.map(item => item.id), ...project.photos.map(item => item.id)]
       const content = await appendSlides(template, pages, order.map(id => pageIds.indexOf(id)))
-      download(content, pptBaseName(name) + '.pptx')
+      const filename = pptBaseName(name) + '.pptx'
+      download(content, filename)
+      setExported(filename)
       return '已导出 ' + order.length + ' 页 PPT'
+    })
+  }
+  function changeDraft(create: boolean) {
+    if (!project || busy) return
+    void run(create ? '正在新建空白 PPT…' : '正在恢复上一份…', async () => {
+      let next: Project | undefined
+      if (create) {
+        const canvas: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 1', page: emptyPage }
+        next = { ...newProject('展位标注'), language: project.language, layouts: [canvas], order: [canvas.id], canvas: canvas.id }
+      }
+      const active = await switchDraft(project, next)
+      setPreviousDraft(Boolean(active))
+      if (!active) return '没有可恢复的上一份草稿'
+      canvasHistories.current.clear()
+      setHistories({})
+      setLocked(undefined)
+      setPicker(undefined)
+      setSelected('')
+      setProject(active)
+      setExported(undefined)
+      return create ? '已新建空白 PPT' : '已恢复上一份草稿'
     })
   }
   function saveGalleryImage(image: GalleryImage) {
@@ -361,6 +397,11 @@ function App() {
   const chosen = marks.find(mark => mark.id === selected)
 
   return <>
+    <input ref={pdfInput} hidden type="file" accept=".pdf,application/pdf" aria-label="选择 PDF 文件" onChange={event => {
+      const file = event.currentTarget.files?.[0]
+      event.currentTarget.value = ''
+      if (file) setPdfFile(file)
+    }}/>
     <main className={canvasListCollapsed ? 'canvas-list-collapsed' : undefined}>
       <nav className="photos" aria-label="画布列表">
         <div className="sidebar-heading">
@@ -402,10 +443,11 @@ function App() {
           <IconButton label="下移" icon={ArrowDownIcon} disabled={busy || order.at(-1) === currentCanvas} onClick={() => moveCanvas(currentCanvas, order.indexOf(currentCanvas) + 1)}/>
           <IconButton label="移除" title="移除画布" icon={TrashIcon} disabled={busy} onClick={removeCanvas}/>
         </div>}
+        {previousDraft && <Button className="restore-draft" disabled={busy} onClick={() => changeDraft(false)}>恢复上一份</Button>}
         </div>
       </nav>
       {frontPage && <section className="layout-workspace">
-        <FrontEditor key={frontPage.id} deviceSizes={project?.deviceSizes ?? {}}
+        <FrontEditor key={frontPage.id} choosePdf={choosePdf} deviceSizes={project?.deviceSizes ?? {}}
           saveDeviceSize={(type: DeviceType, size: DeviceSize) => setProject(previous => previous && {
             ...previous, deviceSizes: { ...previous.deviceSizes, [type]: size },
           })}
@@ -427,7 +469,11 @@ function App() {
       <div className="toolbar"><div className="actions">
         <IconButton label="撤销" icon={CounterClockwiseClockIcon} disabled={!cursor} onClick={undo}/><IconButton label="重做" icon={ReloadIcon} disabled={cursor >= history.length - 1} onClick={redo}/>
         <IconButton label="材料词库" icon={ReaderIcon} disabled={busy} onClick={() => setLexicon(true)}/>
-        <IconButton label="平移" icon={HandIcon} aria-pressed={panning} onClick={() => { setPanning(!panning); setPicker(undefined) }}/>
+        <IconButton showLabel label="导入 PDF" icon={FileTextIcon} disabled={busy} onClick={choosePdf}/>
+        <IconButton showLabel label="材料标注" icon={Pencil2Icon} aria-pressed={legacyMarkMode}
+          onClick={() => { setLegacyMarkMode(!legacyMarkMode); setLocked(undefined); setPanning(false); setPicker(undefined) }}/>
+        <IconButton label="平移" icon={HandIcon} aria-pressed={panning}
+          onClick={() => { setPanning(!panning); setLegacyMarkMode(false); setLocked(undefined); setPicker(undefined) }}/>
       </div><div className="actions">
         <IconButton label="缩小" icon={ZoomOutIcon} onClick={() => setZoom(Math.max(.25, zoom / 1.25))}/>
         <span>{Math.round(zoom * 100)}%</span>
@@ -436,13 +482,16 @@ function App() {
         <IconButton showLabel className="primary" label="导出 PPT" icon={DownloadIcon} disabled={busy || !order.length} onClick={requestExport}/>
       </div></div>
       <div className={'canvas' + (panning ? ' panning' : '')} ref={canvas}>
-        {!photo && <div className="canvas-empty"><p>{project ? (canvasListCollapsed ? '展开左侧列表后新建画布' : '点击左侧的 ＋ 新建画布') : '正在打开画布…'}</p></div>}
+        {!photo && <div className="canvas-empty">
+          <p>{project ? (canvasListCollapsed ? '展开左侧列表后新建画布' : '点击左侧的 ＋ 新建画布') : '正在打开画布…'}</p>
+          {project && <IconButton showLabel label="导入 PDF" icon={FileTextIcon} onClick={choosePdf}/>}
+        </div>}
         {activePicture && <Stage width={size.width} height={size.height}>
           <Layer>
             <Group x={origin.x} y={origin.y} scaleX={scale} scaleY={scale} draggable={panning}
               onDragEnd={event => { if (event.target === event.currentTarget) setPan({ x: pan.x + event.target.x() - origin.x, y: pan.y + event.target.y() - origin.y }) }}>
               <Picture image={activePicture} onClick={event => {
-                if (panning) return
+                if (!legacyMarkMode || panning) return
                 const tip = event.target.getRelativePointerPosition()
                 if (!tip) return
                 if (locked) add(tip, locked.text, locked.texts)
@@ -465,7 +514,7 @@ function App() {
                       const point = clamp({ x: (absolute.x - origin.x) / scale, y: (absolute.y - origin.y) / scale }, w, font * 1.8)
                       return { x: origin.x + point.x * scale, y: origin.y + point.y * scale }
                     }}
-                    onClick={() => setSelected(mark.id)} onDblClick={() => edit(mark)}
+                    onClick={() => setSelected(mark.id)}
                     onDragStart={() => { setSelected(mark.id); setPicker(undefined) }}
                     onDragMove={event => setDrag({ id: mark.id, label: event.target.position() })}
                     onDragEnd={event => { setDrag(undefined); update(mark.id, { label: event.target.position() }) }}>
@@ -506,11 +555,11 @@ function App() {
           </div>
         </form>}
       </div>
-      <footer><span>{locked ? '连续标注 · ' + lockedText + ' · Esc 退出' : panning ? '拖动画布平移' : '点击部件选材 · 拖动标签和箭头 · 双击改字'}</span><span role="status" title={status}>{status || (activePicture ? width + ' × ' + height + ' px' : '')}</span><span className={saved.includes('失败') ? 'save-error' : ''}>{saved}</span></footer>
+      <footer><span>{locked ? '连续标注 · ' + lockedText + ' · Esc 退出' : panning ? '拖动画布平移' : legacyMarkMode ? '点击部件选材 · 拖动标签和箭头' : '选择「材料标注」后点击图片'}</span><span role="status" title={status}>{status || (activePicture ? width + ' × ' + height + ' px' : '')}</span><span className={saved.includes('失败') ? 'save-error' : ''}>{saved}</span></footer>
     </section>
     <aside><h2>标注 <Badge color="gray" variant="soft">{marks.length}</Badge></h2>
       {photo && <LabelLanguageSelect value={language} onChange={changeLanguage}/>}
-      {marks.length === 0 && <p className="empty">点击效果图上的墙面 Logo，再搜索「刻字贴」。</p>}
+      {marks.length === 0 && <p className="empty">选择「材料标注」后，点击效果图上的部件。</p>}
       {marks.map((mark, index) => <Button key={mark.id} className="entry" aria-pressed={selected === mark.id} onClick={() => {
         setSelected(mark.id)
         setPicker(undefined)
@@ -518,10 +567,19 @@ function App() {
       }}><span>{index + 1}</span>{localize(mark, language).text}</Button>)}
       {chosen && <div className="selection">
         <IconButton label="编辑文字" icon={Pencil2Icon} onClick={() => edit(chosen)}/>
-        <Button aria-pressed={locked?.text === chosen.text} onClick={() => { setLocked(locked?.text === chosen.text ? undefined : chosen); setPicker(undefined); setPanning(false) }}>连续标注</Button>
+        <Button aria-pressed={locked?.text === chosen.text} onClick={() => { setLocked(locked?.text === chosen.text ? undefined : chosen); setLegacyMarkMode(true); setPicker(undefined); setPanning(false) }}>连续标注</Button>
         <IconButton label="删除" icon={TrashIcon} onClick={remove}/>
       </div>}
     </aside></div></main>
+    {pdfFile && <Modal title="导入 PDF" close={() => { if (!importingPdf) setPdfFile(undefined) }}>
+      <Suspense fallback={<p role="status">正在加载 PDF 导入工具…</p>}>
+        <PdfImport file={pdfFile} setImporting={setImportingPdf} onImport={items => {
+          addCanvases(items)
+          setPdfFile(undefined)
+          setStatus('已导入 PDF 的 ' + items.length + ' 页')
+        }}/>
+      </Suspense>
+    </Modal>}
     {exportName !== undefined && <Modal title="导出 PPT" close={() => setExportName(undefined)}>
       <form className="export-form" onSubmit={event => {
         event.preventDefault()
@@ -536,6 +594,17 @@ function App() {
           <Button type="submit" className="primary" disabled={!exportName.trim()}>确认导出</Button>
         </div>
       </form>
+    </Modal>}
+    {exported && <Modal title="PPT 已生成" close={() => { if (!busy) setExported(undefined) }}>
+      <div className="export-result">
+        <p className="exported-filename">{exported}</p>
+        <p>新建时会把当前画布存为上一份草稿，并保留词库和图库。</p>
+        {status.startsWith('操作失败') && <p role="alert" className="save-error">{status}</p>}
+        <div className="actions">
+          <Button disabled={busy} onClick={() => setExported(undefined)}>继续编辑</Button>
+          <Button className="primary" disabled={busy} onClick={() => changeDraft(true)}>新建空白 PPT</Button>
+        </div>
+      </div>
     </Modal>}
     {lexicon && project && <Modal title="材料词库" close={() => setLexicon(false)}>
       <Lexicon entries={project.materials} save={useTerm} remove={index => setProject(previous => previous && {

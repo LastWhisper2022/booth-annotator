@@ -127,6 +127,7 @@ button:is(.rt-Button, .rt-IconButton):focus-visible, .front-slide:focus-visible 
   box-shadow:0 0 0 1px #d3cbc5, 0 8px 24px #2e241d24;
 }
 .stage-bed[data-mode] .front-slide { cursor:crosshair; box-shadow:0 0 0 2px var(--brand-outline), 0 8px 24px #2e241d24 }
+.stage-bed[data-mode="text"] .front-slide { cursor:text }
 .stage-bed[data-file-hover] { box-shadow:inset 0 0 0 2px var(--brand-outline) }
 .drop-feedback {
   position:absolute; z-index:1; bottom:16px; padding:7px 11px; border-radius:7px;
@@ -252,3 +253,21 @@ button.primary:is(.rt-Button, .rt-IconButton):not(:disabled):hover { background:
 .gallery-tile > .rt-Button { width:100%; height:100% }
 .gallery-tile .remove-gallery-image { position:absolute; top:3px; right:3px; width:21px; height:21px; background:#fff; color:var(--brand-deep) }
 .gallery-tile .remove-gallery-image svg { width:13px; height:13px }
+.text-selection-outline { fill:none; stroke:var(--brand-red); stroke-width:.016; pointer-events:none }
+.font-resize-handle { fill:#fff; stroke:var(--brand-red); stroke-width:.022; cursor:nwse-resize }
+.font-resize-handle:hover { fill:#faece9 }
+.restore-draft { width:100%; flex:none }
+.export-result { display:grid; gap:12px; color:var(--muted) }
+.export-result .exported-filename { font-weight:650; color:var(--ink); overflow-wrap:anywhere }
+.export-result .actions { justify-content:flex-end }
+.pdf-import { display:grid; gap:12px }
+.pdf-import-filename { overflow-wrap:anywhere; font-weight:600 }
+.pdf-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--muted); font-size:13px }
+.pdf-previews { display:grid; grid-template-columns:repeat(auto-fit, minmax(126px, 1fr)); gap:8px }
+.pdf-page { display:grid; overflow:hidden; border:1px solid var(--line); border-radius:7px; cursor:pointer }
+.pdf-page[data-selected] { border-color:var(--brand-outline); background:#faece9 }
+.pdf-thumbnail { background:#f1eeec; height:86px; display:grid; place-items:center; color:var(--muted); font-size:11px }
+.pdf-thumbnail img { width:100%; height:86px; object-fit:contain }
+.pdf-page-number { display:flex; gap:5px; align-items:center; padding:4px 6px; font-size:12px }
+.pdf-page-number input { accent-color:var(--brand-red) }
+.pdf-actions { justify-content:flex-end }

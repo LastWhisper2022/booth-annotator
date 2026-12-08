@@ -42,6 +42,38 @@ export async function saveProject(project: Project) {
     transaction.objectStore('projects').put(project, 'current')
   })
 }
+export async function hasPreviousDraft() {
+  const db = await database
+  return new Promise<boolean>((resolve, reject) => {
+    const request = db.transaction('projects').objectStore('projects').getKey('previous')
+    request.onsuccess = () => resolve(request.result !== undefined)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+export async function switchDraft(current: Project, next?: Project) {
+  const db = await database
+  return new Promise<Project | undefined>((resolve, reject) => {
+    const transaction = db.transaction('projects', 'readwrite')
+    const store = transaction.objectStore('projects')
+    let active: Project | undefined
+    transaction.oncomplete = () => resolve(active)
+    transaction.onabort = () => reject(transaction.error)
+    function swap(draft: Project) {
+      active = { ...draft, materials: current.materials, gallery: current.gallery, deviceSizes: current.deviceSizes }
+      store.put(current, 'previous')
+      store.put(active, 'current')
+    }
+    if (next) swap(next)
+    else {
+      const request = store.get('previous')
+      request.onsuccess = () => {
+        if (request.result) swap(migrateBackgrounds(request.result))
+      }
+    }
+  })
+}
+
 export function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()

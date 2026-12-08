@@ -1,6 +1,6 @@
 import { HistoryControls, type HistoryState } from './history-controls'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
-import { Component1Icon, Cross2Icon, DownloadIcon, EnterFullScreenIcon, GridIcon,
+import { Component1Icon, Cross2Icon, DownloadIcon, EnterFullScreenIcon, FileTextIcon, GridIcon,
   ImageIcon, Pencil2Icon, ReaderIcon, TextIcon, TrashIcon } from '@radix-ui/react-icons'
 import { TextArea } from '@radix-ui/themes/components/text-area'
 import * as TextField from '@radix-ui/themes/components/text-field'
@@ -12,7 +12,7 @@ import { DeviceSymbol } from './device-symbols'
 import { loadImage, type MaterialSelection } from './project'
 
 type Term = { text: string; texts: LabelTexts; search: string }
-type Props = { deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: DeviceSize) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; exportPpt: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
+type Props = { choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: DeviceSize) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; exportPpt: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
 function SymbolDimensions({ label, point, update }: {
   label: string; point: { w?: number; h?: number }; update: (size: DeviceSize) => void
 }) {
@@ -39,9 +39,11 @@ function readImage(file: File): Promise<string> {
   })
 }
 
-export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, exportPpt, history, endHistoryBatch, lastMaterial, rememberMaterial, gallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize }: Props) {
+export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, exportPpt, history, endHistoryBatch, lastMaterial, rememberMaterial, gallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize, choosePdf }: Props) {
   const { page, legacy: kind } = canvas
-  const [markMode, setMarkMode] = useState(false)
+  const [creationMode, setCreationMode] = useState<'text' | 'annotation'>()
+  const markMode = creationMode === 'annotation'
+  const textMode = creationMode === 'text'
   const [inspector, setInspector] = useState<'image' | 'text' | 'annotation' | 'gallery' | 'project'>()
   const galleryOpen = inspector === 'gallery'
   const [anchor, setAnchor] = useState<CanvasAnchor>()
@@ -68,11 +70,22 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   const draftName = reuse ? query : query.trim() ? matching[0]?.texts[language] || matching[0]?.text || query.trim() : '选择或输入材料'
   const draftBox = draftPoint && labelPosition(draftPoint, draftName)
   const [objectPreview, setObjectPreview] = useState<CanvasItem>()
-  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean }>(null)
+  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; fontHandle?: { w: number; h: number } }>(null)
   const addObject = (x: number, y: number, content: Omit<Extract<CanvasItem, { text: string }>, 'id' | 'x' | 'y'> | Omit<Device, 'x' | 'y'> | { material: GalleryImage }) => {
     const item = { id: crypto.randomUUID(), x, y, ...content }
     updatePage({ ...page, items: [...(page.items ?? []), item] }, 'type' in item ? '放置' + item.type : 'material' in item ? '放置材料图' : item.anchor ? '添加材料标注' : '插入文字')
     select(item.id)
+  }
+  function insertTextAt(point: { x: number; y: number }) {
+    setInspector('text')
+    addObject(Math.min(slideWidth - .15, point.x), Math.min(slideHeight - .15, point.y),
+      { text: '新文字', font: 24, color: '#202731' })
+  }
+  function toggleCreation(mode: 'text' | 'annotation') {
+    const next = creationMode === mode ? undefined : mode
+    setCreationMode(next)
+    setInspector(next)
+    setTool(undefined); setMaterialId(''); setAnchor(undefined); select('')
   }
   function startLabel(point: CanvasAnchor) {
     setInspector('annotation')
@@ -147,7 +160,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     if (loaded.length) updatePage({ ...current, images: [...current.images, ...loaded] }, '插入图片（' + loaded.length + ' 张）')
     if (loaded.length) {
       select(loaded.at(-1)!.id)
-      setTool(undefined); setMaterialId(''); setMarkMode(false); setAnchor(undefined)
+      setTool(undefined); setMaterialId(''); setCreationMode(undefined); setAnchor(undefined)
       setInspector('image')
     }
     if (failed.length) setError('图片导入失败：' + failed.join('、'))
@@ -210,7 +223,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   }
 
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') { setTool(undefined); setMaterialId(''); setMarkMode(false); setInspector(undefined); setAnchor(undefined); select('') }
+    if (event.key === 'Escape') { setTool(undefined); setMaterialId(''); setCreationMode(undefined); setInspector(undefined); setAnchor(undefined); select('') }
     if (event.key !== 'Delete' || (event.target as HTMLElement).closest('input,textarea')) return
     if (boundPoint || selectedGraphic) removeSelectedGraphic()
     else if (selectedItem) updatePage({ ...page, items: page.items?.filter(item => item.id !== selectedItem.id) }, '删除对象')
@@ -218,7 +231,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   const textProperties = selectedItem && 'text' in selectedItem && <>
     <TextArea size="2" aria-label="编辑画布文字" value={canvasText(selectedItem, language)}
       onChange={event => putObject({ ...selectedItem, text: event.target.value, texts: undefined }, '编辑文字', 'text')}/>
-    <label>字号 <input aria-label="字号" type="number" min="8" max="96" value={selectedItem.font}
+    <label>字号 <input aria-label="字号" type="number" min="8" max="96" value={objectPreview?.id === selectedItem.id && 'text' in objectPreview ? objectPreview.font : selectedItem.font}
       onChange={event => { const font = event.target.valueAsNumber; if (font >= 8 && font <= 96) putObject({ ...selectedItem, font }, '调整字号', 'font') }}/></label>
     <input aria-label="文字颜色" type="color" value={selectedItem.color}
       onChange={event => putObject({ ...selectedItem, color: event.target.value }, '调整文字颜色', 'color')}/>
@@ -244,26 +257,29 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         onChange={event => rename(event.target.value)}/>
       <div className="front-tools">
         <IconButton showLabel label="插入图片" icon={ImageIcon} disabled={importing} onClick={() => fileInput.current?.click()}/>
-        <IconButton showLabel label="插入文字" icon={TextIcon} onClick={() => { setTool(undefined); setMaterialId(''); setMarkMode(false); setInspector('text'); setAnchor(undefined); addObject(.65, .65, { text: '双击编辑文字', font: 24, color: '#202731' }) }}/>
+        <IconButton showLabel label="导入 PDF" icon={FileTextIcon} disabled={busy || importing} onClick={choosePdf}/>
+        <IconButton showLabel label="插入文字" icon={TextIcon} aria-pressed={textMode}
+          onClick={() => toggleCreation('text')}/>
         <span className="tool-divider" aria-hidden="true"/>
-        <IconButton showLabel label="材料标注" icon={Pencil2Icon} aria-pressed={inspector === 'annotation'} onClick={() => { setMarkMode(true); setInspector('annotation'); setTool(undefined); setMaterialId(''); setAnchor(undefined); select('') }}/>
+        <IconButton showLabel label="材料标注" icon={Pencil2Icon} aria-pressed={markMode}
+          onClick={() => toggleCreation('annotation')}/>
         <input ref={fileInput} hidden multiple type="file" accept="image/png,image/jpeg" onChange={event => {
           const files = Array.from(event.currentTarget.files ?? [])
           event.currentTarget.value = ''
           void addImages(files)
         }}/>
         <IconButton showLabel label="材料图库" icon={Component1Icon} aria-pressed={galleryOpen} onClick={() => {
-          setInspector(galleryOpen ? undefined : 'gallery'); setTool(undefined); setMaterialId(''); setMarkMode(false); setAnchor(undefined); select('')
+          setInspector(galleryOpen ? undefined : 'gallery'); setTool(undefined); setMaterialId(''); setCreationMode(undefined); setAnchor(undefined); select('')
         }}/>
         <IconButton showLabel label="材料词库" icon={ReaderIcon} disabled={busy} onClick={openLexicon}/>
         <span className="tool-divider" aria-hidden="true"/>
         <label className="toolbar-setting color-control" title="背景色"><span>背景色</span><input aria-label="背景色" type="color" value={page.background ?? '#ffffff'}
           onChange={event => updatePage({ ...page, background: event.target.value }, '调整背景色', 'background')}/></label>
         {image && <Button aria-pressed={inspector === 'image'} onClick={() => {
-          setInspector('image'); setMarkMode(false); setAnchor(undefined); setTool(undefined); setMaterialId('')
+          setInspector('image'); setCreationMode(undefined); setAnchor(undefined); setTool(undefined); setMaterialId('')
         }}>图片属性</Button>}
         {kind === 'overview' && <Button aria-pressed={inspector === 'project'} onClick={() => {
-          setInspector('project'); setMarkMode(false); setAnchor(undefined); setTool(undefined); setMaterialId('')
+          setInspector('project'); setCreationMode(undefined); setAnchor(undefined); setTool(undefined); setMaterialId('')
         }}>项目配置</Button>}
         <HistoryControls {...history} disabled={busy || importing}/>
       </div>
@@ -378,9 +394,9 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             }}/></label>)}
         </div>}
       </div>}
-      {inspector === 'text' && selectedItem && 'text' in selectedItem && <section className="panel-section">
+      {inspector === 'text' && <section className="panel-section">
         <h2>文字属性</h2>
-        {textProperties}
+        {textProperties || <p>点击画布上的位置插入文字。</p>}
       </section>}
       {inspector === 'project' && kind === 'overview' && <section className="panel-section"><h2>项目配置</h2>
         <div className="front-fields">{([['event', '展会名称'], ['booth', '展位号'], ['size', '面积']] as const).map(([key, label]) =>
@@ -392,11 +408,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           <Button onClick={() => update({ ...front, rows: front.rows.filter((_, at) => at !== index) }, '移除配置行')}>移除配置</Button>
         </div>)}
       </section>}
-      {(!inspector || (inspector === 'image' && !image) || (inspector === 'text' && !selectedItem)) &&
+      {(!inspector || (inspector === 'image' && !image)) &&
         <p className="inspector-empty">选择工具或画布对象查看属性。</p>}
     </aside>
     <div className="slide-stage">
-      <div className="stage-bed" data-mode={markMode || anchor ? 'mark' : tool || activeMaterial ? 'place' : undefined} data-file-hover={fileOverCanvas || undefined}>
+      <div className="stage-bed" data-mode={markMode || anchor ? 'mark' : textMode ? 'text' : tool || activeMaterial ? 'place' : undefined} data-file-hover={fileOverCanvas || undefined}>
         {fileOverCanvas && <div className="drop-feedback">松开以插入图片</div>}
       <svg ref={svg} tabIndex={0} viewBox={`0 0 ${slideWidth} ${slideHeight}`} className="front-slide" aria-label="PPT 页面画布"
         onPointerDown={event => {
@@ -404,6 +420,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           svg.current?.focus()
           const point = coordinate(event.clientX, event.clientY)
           if (point.x < 0 || point.x > slideWidth || point.y < 0 || point.y > slideHeight) return
+          if (textMode) { insertTextAt(point); return }
           if (markMode) { startLabel({ x: point.x, y: point.y }); return }
           if (activeMaterial) placeMaterial(point, activeMaterial)
           else if (tool) addObject(point.x, point.y, { type: tool, ...toolSize })
@@ -423,8 +440,15 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             return
           }
           if (objectDrag.current) {
-            const { item, x, y, moveAnchor } = objectDrag.current
+            const { item, x, y, moveAnchor, fontHandle } = objectDrag.current
             const point = coordinate(event.clientX, event.clientY)
+            if (fontHandle && 'text' in item) {
+              const { w, h } = fontHandle
+              const delta = ((point.x - x) * w + (point.y - y) * h) / (w * w + h * h)
+              const font = Math.max(8, Math.min(96, Math.round(item.font * (1 + delta))))
+              setObjectPreview(font === item.font ? undefined : { ...item, font })
+              return
+            }
             if (moveAnchor && 'text' in item && item.anchor) {
               const initial = resolveAnchor(item.anchor, page.images)
               const next = { x: Math.max(0, Math.min(slideWidth, initial.x + point.x - x)),
@@ -447,7 +471,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             if (Math.hypot(event.clientX - click.x, event.clientY - click.y) < 4) return
             drag.current.click = undefined
             setInspector('image')
-            setMarkMode(false)
+            setCreationMode(undefined)
             setAnchor(undefined)
           }
           const point = coordinate(event.clientX, event.clientY)
@@ -462,11 +486,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         }}
         onPointerUp={() => {
           if (preview) put(preview, boundDrag.current ? '移动点位' : drag.current?.resize ? '缩放图片' : '移动图片')
-          else if (drag.current?.click) {
+          else if (markMode && drag.current?.click) {
             const { image, x, y } = drag.current
             startLabel({ imageId: image.id, x: (x - image.x) / image.w, y: (y - image.y) / image.h })
           }
-          if (objectPreview) putObject(objectPreview, objectDrag.current?.moveAnchor ? '移动标注起点' : '移动对象')
+          if (objectPreview) putObject(objectPreview, objectDrag.current?.fontHandle ? '调整字号' : objectDrag.current?.moveAnchor ? '移动标注起点' : '移动对象')
           drag.current = null; objectDrag.current = null; boundDrag.current = null
           setPreview(undefined); setObjectPreview(undefined)
         }}
@@ -481,8 +505,10 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           return <g key={item.id} transform={`translate(${item.x} ${item.y})`} onPointerDown={event => {
             if (event.button !== 0) return
             event.stopPropagation()
-            select(item.id)
             const point = coordinate(event.clientX, event.clientY)
+            if (textMode) { insertTextAt(point); return }
+            select(item.id)
+            if (!markMode && !tool && !activeMaterial) { setInspector('image'); setAnchor(undefined) }
             if (activeMaterial) { placeMaterial(point, activeMaterial); return }
             if (tool && !item.grid && !kind) { addObject(point.x, point.y, { type: tool, ...toolSize }); return }
             if (tool) {
@@ -518,7 +544,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                 select('')
                 setBoundSelection({ imageId: item.id, index })
                 setInspector('gallery')
-                setMarkMode(false)
+                setCreationMode(undefined)
                 setTool(undefined)
                 setMaterialId('')
                 setAnchor(undefined)
@@ -536,7 +562,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               onPointerDown={event => {
                 event.stopPropagation()
                 setInspector('image')
-                setMarkMode(false)
+                setCreationMode(undefined)
                 setAnchor(undefined)
                 const point = coordinate(event.clientX, event.clientY)
                 svg.current!.setPointerCapture(event.pointerId)
@@ -553,25 +579,29 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           const materialAnchor = 'text' in item && item.anchor && resolveAnchor(item.anchor,
             page.images.map(image => image.id === preview?.id ? preview : image))
           const box = 'text' in item ? canvasLabelBox(text, item.font) : undefined
+          const textLines = text.split('\n')
+          const textHandle = selected === item.id && 'text' in item && !item.anchor ? {
+            w: Math.max(...textLines.map(line => canvasLabelBox(line, item.font).w)),
+            h: item.font / 72 * (1.2 * textLines.length + .12),
+          } : undefined
           const labelEnd = materialAnchor && box && {
             x: Math.max(0, Math.min(box.w, materialAnchor.x - item.x)),
             y: Math.max(0, Math.min(box.h, materialAnchor.y - item.y)),
           }
           return <g key={item.id} transform={`translate(${item.x} ${item.y})`} style={{ cursor: 'move' }}
             aria-label={'text' in item ? item.text : 'material' in item ? item.material.name : item.type}
-            onDoubleClick={() => { if ('text' in item) document.querySelector<HTMLTextAreaElement>('[aria-label="编辑画布文字"]')?.focus() }}
             onPointerDown={event => {
               if (event.button !== 0) return
               event.stopPropagation()
               select(item.id)
               if ('type' in item || 'material' in item) {
                 setInspector('gallery')
-                setMarkMode(false)
+                setCreationMode(undefined)
                 setTool(undefined)
                 setMaterialId('')
               } else if ('text' in item) {
                 setInspector(item.anchor ? 'annotation' : 'text')
-                setMarkMode(false)
+                setCreationMode(undefined)
                 setTool(undefined)
                 setMaterialId('')
               }
@@ -589,12 +619,27 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             </>}
             {'text' in item ? <text fontSize={item.font / 72} fill={item.color}
               stroke={selected === item.id ? '#bf1c13' : undefined} strokeWidth=".008">
-              {text.split('\n').map((line, index) => <tspan key={index} x={item.anchor ? .12 : 0} y={(item.anchor ? .09 : 0) + item.font / 72 * (.85 + index * 1.2)}>{line || ' '}</tspan>)}
+              {textLines.map((line, index) => <tspan key={index} x={item.anchor ? .12 : 0} y={(item.anchor ? .09 : 0) + item.font / 72 * (.85 + index * 1.2)}>{line || ' '}</tspan>)}
             </text> : 'material' in item ? <>
               <image href={item.material.data} width={item.material.w} height={item.material.h} preserveAspectRatio="none"/>
               {selected === item.id && <rect width={item.material.w} height={item.material.h} fill="none"
                 stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
             </> : <DeviceSymbol type={item.type} w={item.w} h={item.h} selected={selected === item.id}/>}
+            {textHandle && <>
+              <rect className="text-selection-outline" x="-.04" y="-.04" width={textHandle.w + .04} height={textHandle.h + .04}/>
+              <rect className="font-resize-handle" aria-label="拖动调整字号"
+                x={textHandle.w - .09} y={textHandle.h - .09} width=".18" height=".18"
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  event.stopPropagation()
+                  svg.current?.focus()
+                  const point = coordinate(event.clientX, event.clientY)
+                  svg.current!.setPointerCapture(event.pointerId)
+                  objectDrag.current = { item, x: point.x, y: point.y, fontHandle: textHandle }
+                }}>
+                <title>拖动调整字号</title>
+              </rect>
+            </>}
             {selected === item.id && materialAnchor && labelEnd && <>
               <circle className="annotation-handle" aria-label="拖动标注起点" cx={materialAnchor.x - item.x}
                 cy={materialAnchor.y - item.y} r=".085" onPointerDown={event => dragEndpoint(event, item, true)}>
@@ -620,7 +665,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       </svg>
       </div>
       <div className="stage-status">
-        <span>{anchor ? '请选择或输入材料' : markMode ? '材料标注模式' : tool ? tool + '放置模式' : activeMaterial ? '材料图放置模式' : '16:9 宽屏画布'}</span>
+        <span>{anchor ? '请选择或输入材料' : markMode ? '材料标注模式' : textMode ? '插入文字模式' : tool ? tool + '放置模式' : activeMaterial ? '材料图放置模式' : '16:9 宽屏画布'}</span>
         <span className="canvas-status" role="status" title={status} data-saved={status.includes('已保存到此浏览器') || undefined}>{status}</span>
       </div>
     </div>

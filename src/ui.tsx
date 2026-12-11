@@ -1,32 +1,43 @@
-import { Button as RadixButton } from '@radix-ui/themes/components/button'
-import { IconButton as RadixIconButton } from '@radix-ui/themes/components/icon-button'
+import { Button as ShadcnButton } from './components/ui/button'
+import { cn } from './lib/utils'
 import type { ComponentProps } from 'react'
 import type { PlusIcon } from '@radix-ui/react-icons'
 
-export function Button({ className, variant, size = '2', ...props }: ComponentProps<typeof RadixButton>) {
-  const primary = className?.split(' ').includes('primary')
-  return <RadixButton type="button" size={size} className={className}
-    variant={variant ?? (primary ? 'solid' : props['aria-pressed'] ? 'soft' : 'surface')}
-    color={primary || props['aria-pressed'] ? 'red' : 'gray'} {...props}/>
+type ButtonProps = Omit<ComponentProps<typeof ShadcnButton>, 'variant' | 'size'> & {
+  variant?: 'surface' | 'soft' | 'solid' | 'ghost'
+  size?: '1' | '2'
+  danger?: boolean
 }
 
-type IconButtonProps = Omit<ComponentProps<typeof RadixIconButton>, 'children' | 'aria-label'> & {
+function buttonVariant({ className, variant, danger, 'aria-pressed': pressed }: ButtonProps) {
+  if (danger) return 'destructive'
+  if (variant === 'ghost') return 'ghost'
+  if (variant === 'solid' || className?.split(' ').includes('primary')) return 'default'
+  if (pressed || variant === 'soft') return 'secondary'
+  return 'outline'
+}
+
+export function Button({ className, variant, size = '2', danger, ...props }: ButtonProps) {
+  return <ShadcnButton type="button" size={size === '1' ? 'sm' : 'default'}
+    className={cn('ui-button', className)} data-danger={danger || undefined}
+    variant={buttonVariant({ className, variant, danger, ...props })} {...props}/>
+}
+
+type IconButtonProps = Omit<ButtonProps, 'children' | 'aria-label'> & {
   label: string
   icon: typeof PlusIcon
   showLabel?: boolean
 }
 
-export function IconButton({ icon: Icon, label, title, className, variant, size = '2', showLabel = false, ...props }: IconButtonProps) {
-  const primary = className?.split(' ').includes('primary')
-  const active = props['aria-pressed'] === true
-  const Control = showLabel ? RadixButton : RadixIconButton
-  return <Control type="button" size={size} className={className}
-    aria-label={label} title={title ?? label}
-    variant={variant ?? (primary ? 'solid' : active ? 'soft' : 'surface')}
-    color={primary || active ? 'red' : 'gray'} {...props}>
+export function IconButton({ icon: Icon, label, title, className, variant, size = '2', showLabel = false, danger, ...props }: IconButtonProps) {
+  return <ShadcnButton type="button"
+    size={showLabel ? (size === '1' ? 'sm' : 'default') : (size === '1' ? 'icon-sm' : 'icon')}
+    className={cn(showLabel ? 'ui-button' : 'ui-icon-button', className)}
+    aria-label={label} title={title ?? label} data-danger={danger || undefined}
+    variant={buttonVariant({ className, variant, danger, ...props })} {...props}>
     <Icon width={17} height={17} aria-hidden="true"/>
     {showLabel && label}
-  </Control>
+  </ShadcnButton>
 }
 
 export function LabelLanguageSelect({ value, onChange }: {

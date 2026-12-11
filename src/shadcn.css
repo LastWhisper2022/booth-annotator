@@ -1,0 +1,39 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+
+@theme inline {
+  --color-background: var(--surface);
+  --color-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--brand-red);
+  --color-primary-foreground: #fff;
+  --color-secondary: #faece9;
+  --color-secondary-foreground: var(--brand-deep);
+  --color-muted: #f4f0ed;
+  --color-muted-foreground: var(--muted);
+  --color-accent: #f8f2ef;
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--brand-red);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--brand-outline);
+}
+
+@layer base {
+  :is([data-slot="button"], .ui-button, .ui-icon-button), [data-slot="input"], [data-slot="textarea"],
+  [data-slot="badge"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"],
+  [data-slot="dialog-content"] {
+    border: 0 solid var(--line);
+  }
+
+  :is([data-slot="button"], .ui-button, .ui-icon-button) {
+    appearance: none;
+    color: inherit;
+    background-color: transparent;
+  }
+}
+
+[data-slot="dropdown-menu-content"] { min-width: 11rem }

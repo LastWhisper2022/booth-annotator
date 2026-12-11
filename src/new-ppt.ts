@@ -71,7 +71,7 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
           w: item.anchor ? box.w : Math.max(.2, slideWidth - item.x - .1),
           h: item.anchor ? box.h : Math.max(.2, slideHeight - item.y),
           valign: item.anchor ? 'middle' : 'top', margin: item.anchor ? [0, 6, 0, 6] : 0,
-          fontSize: item.font, color: item.color.slice(1),
+          fontSize: item.font, fontFace: item.fontFamily, bold: item.bold, color: item.color.slice(1),
           ...(item.anchor ? { fill: { color: 'FFFFFF' }, line: { color: 'CF292F' }, wrap: false } : {}),
         })
       }

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 
-export function DimensionField({ label, value, min, max, onCommit }: {
-  label: string; value: number; min: number; max: number; onCommit: (value: number) => void
+export function DimensionField({ label, value, min, max, disabled, onCommit }: {
+  label: string; value: number; min: number; max: number; disabled?: boolean; onCommit: (value: number) => void
 }) {
   const [draft, setDraft] = useState<string>()
-  return <label>{label}<input type="number" step=".001" min={min} max={max}
+  return <label>{label}<input type="number" step=".001" min={min} max={max} disabled={disabled}
     value={draft ?? value.toFixed(3)}
     onChange={event => {
       setDraft(event.currentTarget.value)

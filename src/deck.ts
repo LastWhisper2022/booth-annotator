@@ -9,7 +9,7 @@ export const defaultDeviceSize: DeviceSize = { w: .27, h: .27 }
 export type Grid = { width: number; depth: number; step: number }
 export type SlideImage = {
   id: string; name: string; data: string; x: number; y: number; w: number; h: number
-  grid?: Grid; counted?: boolean; devices: Device[]
+  grid?: Grid; counted?: boolean; locked?: boolean; devices: Device[]
 }
 export type CanvasAnchor = Point & { imageId?: string }
 export function resolveAnchor(anchor: CanvasAnchor, images: SlideImage[]): Point {
@@ -17,8 +17,17 @@ export function resolveAnchor(anchor: CanvasAnchor, images: SlideImage[]): Point
   return image ? { x: image.x + image.w * anchor.x, y: image.y + image.h * anchor.y } : anchor
 }
 export type GalleryImage = { id: string; name: string; data: string; w: number; h: number }
+export const canvasFonts = [
+  { name: 'Microsoft YaHei', label: '微软雅黑', fallback: 'PingFang SC, sans-serif' },
+  { name: 'SimSun', label: '宋体', fallback: 'Songti SC, serif' },
+  { name: 'KaiTi', label: '楷体', fallback: 'Kaiti SC, serif' },
+  { name: 'Arial', label: 'Arial', fallback: 'sans-serif' },
+  { name: 'Times New Roman', label: 'Times New Roman', fallback: 'serif' },
+] as const
+type CanvasFont = typeof canvasFonts[number]['name']
+
 export type CanvasItem = { id: string; x: number; y: number } & (
-  { text: string; font: number; color: string; anchor?: CanvasAnchor; texts?: LabelTexts } | Omit<Device, 'x' | 'y'> | { material: GalleryImage }
+  { text: string; font: number; fontFamily?: CanvasFont; bold?: boolean; color: string; anchor?: CanvasAnchor; texts?: LabelTexts } | Omit<Device, 'x' | 'y'> | { material: GalleryImage }
 )
 export type FrontPage = { images: SlideImage[]; background?: string; items?: CanvasItem[] }
 export type LayoutCanvas = { id: string; name: string; page: FrontPage; legacy?: 'overview' | 'plan' }

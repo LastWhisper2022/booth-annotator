@@ -4,18 +4,22 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client'
 import { Stage, Layer, Image as Picture, Arrow, Rect, Text, Circle, Group } from 'react-konva'
 import { appendSlides, photoFont, labelWidth, labelEdge, type LabelLanguage, type LabelTexts, type Mark, type Point } from './ppt'
-import { decodePhoto, hasPreviousDraft, loadProject, saveProject, switchDraft, type Material, type MaterialSelection, type Photo, type Project } from './project'
+import { decodePhoto, deleteProject, getProject, initializeProjects, listProjects, saveProject, type ProjectSummary, type Material, type MaterialSelection, type Photo, type Project } from './project'
 import { emptyFront, emptyPage, type LayoutCanvas, type Front, type GalleryImage, type DeviceType, type DeviceSize } from './deck'
 import { canvasOrder, layoutCanvases } from './canvases'
 import { FrontEditor } from './front-editor'
-import { Badge } from '@radix-ui/themes/components/badge'
-import { Theme } from '@radix-ui/themes/components/theme'
-import '@radix-ui/themes/styles.css'
+import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './components/ui/popover'
+import { Badge } from './components/ui/badge'
+import { Input } from './components/ui/input'
+import { Dialog, DialogContent, DialogTitle } from './components/ui/dialog'
+import './shadcn.css'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
-import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CounterClockwiseClockIcon,
-  Cross2Icon, DownloadIcon, FileTextIcon, EnterFullScreenIcon, HandIcon, Pencil2Icon, PlusIcon, ReaderIcon,
+import { ChevronLeftIcon, ChevronRightIcon, CounterClockwiseClockIcon, LayersIcon,
+  Cross2Icon, FileTextIcon, EnterFullScreenIcon, HandIcon, Pencil2Icon, PlusIcon, ReaderIcon,
   ReloadIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from '@radix-ui/react-icons'
 import './style.css'
+
+const projectsPerPage = 8
 
 const materials = [
   ['刻字贴', 'Vinyl-cut sticker', '贴字 logo'],
@@ -36,7 +40,6 @@ const localize = (mark: Mark, language: LabelLanguage): Mark => ({
   ...mark, text: mark.texts?.[language] || mark.texts?.en || mark.text,
 })
 const PdfImport = lazy(() => import('./pdf-import'))
-const base = import.meta.env.BASE_URL
 const builtIn = materials.map(([zh, en, aliases]) => ({ zh, zhHant: traditionalNames[zh], en, aliases }))
 const newProject = (name: string): Project => ({
   id: crypto.randomUUID(), name, photos: [], active: '', materials: builtIn, recent: [],
@@ -64,23 +67,33 @@ function pageConfiguration(front?: Front): PageConfiguration {
 function App() {
   const canvasHistories = useRef(new Map<string, CanvasHistory>())
   const [project, setProject] = useState<Project>()
+  const restoredProject = useRef<Project | undefined>(undefined)
   const [saveResult, setSaveResult] = useState<{ snapshot: Project; message: string }>()
   const saved = !project ? '' : saveResult?.snapshot === project ? saveResult.message : '保存中…'
   const layouts = project ? layoutCanvases(project) : []
   const order = project ? canvasOrder(project) : []
   const currentCanvas = project?.canvas && order.includes(project.canvas) ? project.canvas :
-    project?.active || order[0]
+    project?.active && order.includes(project.active) ? project.active : order[0]
   const frontPage = layouts.find(item => item.id === currentCanvas)
   const canvasHistory = frontPage && canvasHistories.current.get(frontPage.id)
   const [pdfFile, setPdfFile] = useState<File>()
   const [importingPdf, setImportingPdf] = useState(false)
   const pdfInput = useRef<HTMLInputElement>(null)
-  const [previousDraft, setPreviousDraft] = useState(false)
-  const [exported, setExported] = useState<string>()
-  const [exportName, setExportName] = useState<string>()
+  const [managerContent, setManagerContent] = useState<HTMLDivElement | null>(null)
+  const [projectManager, setProjectManager] = useState(false)
+  const [projectsReady, setProjectsReady] = useState(false)
+  const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const [projectPage, setProjectPage] = useState(1)
+  const projectPageCount = Math.max(1, Math.ceil(projects.length / projectsPerPage))
+  const currentProjectPage = Math.min(projectPage, projectPageCount)
+  const firstProjectIndex = (currentProjectPage - 1) * projectsPerPage
+  const [projectName, setProjectName] = useState('')
+  const [projectToExport, setProjectToExport] = useState<string>()
+  const [exportName, setExportName] = useState('')
   const [lexicon, setLexicon] = useState(false)
   const [canvasListCollapsed, setCanvasListCollapsed] = useState(false)
   const [draggedPhoto, setDraggedPhoto] = useState('')
+  const [dropTarget, setDropTarget] = useState('')
   const photo = project?.photos.find(item => item.id === currentCanvas)
   const photoId = photo?.id
   const photoBlob = photo?.blob
@@ -125,29 +138,15 @@ function App() {
     return () => observer.disconnect()
   }, [])
   useEffect(() => {
-    async function initialize() {
-      try {
-        const current = await loadProject()
-        if (current) { setProject(current); return }
-      } catch { setStatus('无法读取本地草稿') }
-      const hosted = import.meta.env.MODE === 'hosted'
-      const initial = newProject(hosted ? '展位标注' : 'InnAIO 展位')
-      if (!hosted) {
-        try {
-          const response = await fetch(base + 'innaio.jpeg')
-          if (!response.ok) throw new Error('示例不可用')
-          const id = crypto.randomUUID()
-          initial.photos = [{ id, name: 'InnAIO 效果图.jpeg', blob: await response.blob(), marks: [] }]
-          initial.active = id
-        } catch { setStatus('示例图加载失败，可以导入自己的效果图') }
-      }
-      setProject(initial)
-    }
-    void initialize()
-    void hasPreviousDraft().then(setPreviousDraft, () => {})
+    void initializeProjects().then(current => {
+      restoredProject.current = current
+      setProject(current)
+      if (current) setSaveResult({ snapshot: current, message: '已保存到此浏览器' })
+    }).catch(() => setStatus('无法读取本地项目')).finally(() => setProjectsReady(true))
   }, [])
   useEffect(() => {
-    if (!project) return
+    if (!project || project === restoredProject.current) return
+    restoredProject.current = undefined
     let current = true
     saveProject(project).then(() => {
       if (current) setSaveResult({ snapshot: project, message: '已保存到此浏览器' })
@@ -201,7 +200,7 @@ function App() {
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       const target = event.target as HTMLElement
-      if (target.closest?.('dialog')) return
+      if (target.closest?.('[role=dialog]')) return
       if (event.key === 'Escape') {
         if (picker) setPicker(undefined)
         else { setLocked(undefined); setLegacyMarkMode(false); setPanning(false); setSelected('') }
@@ -281,16 +280,29 @@ function App() {
       return { ...previous, order, photos: order.flatMap(id => previous.photos.filter(photo => photo.id === id)) }
     })
   }
-  function removeCanvas() {
-    if (!currentCanvas || !project || !window.confirm('移除此画布和其中的内容？')) return
-    const index = order.indexOf(currentCanvas)
-    const next = order.filter(id => id !== currentCanvas)
-    const canvas = next[Math.min(index, next.length - 1)]
-    const photos = project.photos.filter(item => item.id !== currentCanvas)
-    canvasHistories.current.delete(currentCanvas)
-    setProject({ ...project, layouts: layouts.filter(item => item.id !== currentCanvas),
-      photos, order: next, canvas, active: photos.find(item => item.id === canvas)?.id ?? photos[0]?.id ?? '' })
+  function removeCanvas(id: string) {
+    canvasHistories.current.delete(id)
+    setHistories(previous => {
+      if (!(id in previous)) return previous
+      const remaining = { ...previous }
+      delete remaining[id]
+      return remaining
+    })
+    setProject(previous => {
+      if (!previous) return previous
+      const order = canvasOrder(previous)
+      const index = order.indexOf(id)
+      if (index < 0) return previous
+      const next = order.filter(item => item !== id)
+      const current = previous.canvas || previous.active || order[0]
+      const canvas = current === id ? next[Math.min(index, next.length - 1)] : current
+      const photos = previous.photos.filter(item => item.id !== id)
+      return { ...previous, layouts: layoutCanvases(previous).filter(item => item.id !== id), photos,
+        order: next, canvas, active: photos.some(item => item.id === previous.active) ? previous.active :
+          photos.find(item => item.id === canvas)?.id ?? photos[0]?.id ?? '' }
+    })
   }
+  function endCanvasDrag() { setDraggedPhoto(''); setDropTarget('') }
   function applyCanvasSnapshot(snapshot: CanvasSnapshot) {
     setProject(previous => {
       if (!previous || previous.id !== project?.id) return previous
@@ -328,49 +340,84 @@ function App() {
     catch (error) { setStatus('操作失败 · ' + (error instanceof Error ? error.message : '请重试')) }
     finally { setBusy(false) }
   }
-  function requestExport() {
-    if (project && order.length && !busy) setExportName(pptBaseName(project.name))
+  function openProjectManager() {
+    setProjectPage(1)
+    setProjectToExport(undefined)
+    setProjectManager(true)
+    void listProjects().then(setProjects, () => setStatus('无法读取本地项目'))
   }
-  async function exportPpt(name: string) {
-    if (!project || !order.length) return
+  function activateProject(next: Project | undefined) {
+    canvasHistories.current.clear()
+    setHistories({})
+    setLocked(undefined)
+    setPicker(undefined)
+    setSelected('')
+    setProject(next)
+  }
+  function createProject() {
+    if (busy) return
+    const name = projectName.trim() || '未命名项目'
+    void run('正在新建项目…', async () => {
+      if (project) await saveProject(project)
+      const canvas: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 1', page: emptyPage }
+      const next = {
+        ...newProject(name), materials: project?.materials ?? builtIn, gallery: project?.gallery,
+        deviceSizes: project?.deviceSizes, language: project?.language,
+        layouts: [canvas], order: [canvas.id], canvas: canvas.id,
+      }
+      await saveProject(next)
+      activateProject(next)
+      setProjectName('')
+      setProjectManager(false)
+      return '已新建项目'
+    })
+  }
+  function openProject(id: string) {
+    if (busy) return
+    if (id === project?.id) { setProjectManager(false); return }
+    void run('正在打开项目…', async () => {
+      if (project) await saveProject(project)
+      const next = await getProject(id)
+      if (!next) throw new Error('找不到该项目')
+      await saveProject(next)
+      activateProject(next)
+      setProjectManager(false)
+      return '已打开项目'
+    })
+  }
+  function removeProject(id: string) {
+    if (busy) return
+    void run('正在删除项目…', async () => {
+      await deleteProject(id)
+      if (project?.id === id) activateProject(undefined)
+      setProjects(previous => previous.filter(item => item.id !== id))
+      return '已删除项目'
+    })
+  }
+  async function exportPpt(id: string, name: string) {
     await run('正在生成可编辑 PPT…', async () => {
+      const target = project?.id === id ? project : await getProject(id)
+      if (!target) throw new Error('找不到该项目')
+      const layouts = layoutCanvases(target)
+      const order = canvasOrder(target)
+      if (!order.length) throw new Error('该项目没有画布')
+      const language = target.language ?? 'en'
       const placeholder: LayoutCanvas = { id: '', name: '', page: emptyPage }
       const basePages = layouts.length ? layouts : [placeholder]
-      const front = { ...(project.front ?? emptyFront), plan: layouts.find(item => item.legacy === 'plan')?.page ?? emptyPage }
-      const template = await (await import('./new-ppt')).createFront(project.name, front, basePages, language)
+      const front = { ...(target.front ?? emptyFront), plan: layouts.find(item => item.legacy === 'plan')?.page ?? emptyPage }
+      const template = await (await import('./new-ppt')).createFront(target.name, front, basePages, language)
       const pages = []
-      for (const item of project.photos) {
+      for (const item of target.photos) {
         const photo = await decodePhoto(item.blob)
         pages.push({ image: item.blob, width: photo.naturalWidth, height: photo.naturalHeight,
           marks: item.marks.map(mark => localize(mark, language)), font: photoFont(photo.naturalWidth) })
       }
-      const pageIds = [...basePages.map(item => item.id), ...project.photos.map(item => item.id)]
+      const pageIds = [...basePages.map(item => item.id), ...target.photos.map(item => item.id)]
       const content = await appendSlides(template, pages, order.map(id => pageIds.indexOf(id)))
       const filename = pptBaseName(name) + '.pptx'
       download(content, filename)
-      setExported(filename)
-      return '已导出 ' + order.length + ' 页 PPT'
-    })
-  }
-  function changeDraft(create: boolean) {
-    if (!project || busy) return
-    void run(create ? '正在新建空白 PPT…' : '正在恢复上一份…', async () => {
-      let next: Project | undefined
-      if (create) {
-        const canvas: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 1', page: emptyPage }
-        next = { ...newProject('展位标注'), language: project.language, layouts: [canvas], order: [canvas.id], canvas: canvas.id }
-      }
-      const active = await switchDraft(project, next)
-      setPreviousDraft(Boolean(active))
-      if (!active) return '没有可恢复的上一份草稿'
-      canvasHistories.current.clear()
-      setHistories({})
-      setLocked(undefined)
-      setPicker(undefined)
-      setSelected('')
-      setProject(active)
-      setExported(undefined)
-      return create ? '已新建空白 PPT' : '已恢复上一份草稿'
+      setProjectToExport(undefined)
+      return '已导出 ' + filename
     })
   }
   function saveGalleryImage(image: GalleryImage) {
@@ -402,32 +449,51 @@ function App() {
       event.currentTarget.value = ''
       if (file) setPdfFile(file)
     }}/>
-    <main className={canvasListCollapsed ? 'canvas-list-collapsed' : undefined}>
-      <nav className="photos" aria-label="画布列表">
+    <main className={!project ? 'no-project' : canvasListCollapsed ? 'canvas-list-collapsed' : undefined}>
+      {project && <nav className="photos" aria-label="画布列表">
         <div className="sidebar-heading">
-          {!canvasListCollapsed && <h2>画布 <Badge color="gray" variant="soft">{order.length}</Badge></h2>}
+          {!canvasListCollapsed && <h2>画布 <Badge variant="secondary">{order.length}</Badge></h2>}
           <div className="sidebar-actions">
             {!canvasListCollapsed && <IconButton className="primary add-canvas-button" size="1"
               label="新增画布" icon={PlusIcon} disabled={!project || busy} onClick={addCanvas}/>}
           </div>
         </div>
-        <Button className="sidebar-toggle" size="1"
-          aria-label={canvasListCollapsed ? '展开画布列表' : '收拢画布列表'}
-          title={canvasListCollapsed ? '展开画布列表' : '收拢画布列表'}
-          aria-controls="canvas-list-body" aria-expanded={!canvasListCollapsed}
-          onClick={() => setCanvasListCollapsed(!canvasListCollapsed)}>
-          {canvasListCollapsed ? <ChevronRightIcon aria-hidden="true"/> : <ChevronLeftIcon aria-hidden="true"/>}
-        </Button>
         <div id="canvas-list-body" className="canvas-list-body" hidden={canvasListCollapsed}>
         <div className="photo-list">{order.map((id, index) => {
           const item = project?.photos.find(photo => photo.id === id)
           const layout = layouts.find(canvas => canvas.id === id)
-          return <div key={id} className="photo-row" draggable={!busy}
-            onDragStart={event => { event.dataTransfer.setData('text/plain', id); setDraggedPhoto(id) }}
-            onDragEnd={() => setDraggedPhoto('')}
-            onDragOver={event => { if (draggedPhoto) event.preventDefault() }}
-            onDrop={event => { if (draggedPhoto) { event.preventDefault(); moveCanvas(draggedPhoto, index); setDraggedPhoto('') } }}>
-            <Button className="photo-button" disabled={busy} aria-pressed={id === currentCanvas} onClick={() => selectCanvas(id)}>
+          const dropSide = draggedPhoto && dropTarget === id && draggedPhoto !== id ?
+            order.indexOf(draggedPhoto) < index ? 'after' : 'before' : undefined
+          return <div key={id} className="photo-row" draggable={!busy} data-dragging={draggedPhoto === id || undefined} data-drop-side={dropSide}
+            onDragStart={event => {
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', id)
+              setDraggedPhoto(id)
+            }}
+            onDragEnd={endCanvasDrag}
+            onDragOver={event => {
+              if (!draggedPhoto || busy) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'move'
+              setDropTarget(id)
+            }}
+            onDragLeave={event => {
+              if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+                setDropTarget(previous => previous === id ? '' : previous)
+              }
+            }}
+            onDrop={event => {
+              if (!draggedPhoto || busy) return
+              event.preventDefault()
+              moveCanvas(draggedPhoto, index)
+              endCanvasDrag()
+            }}>
+            <Button className="photo-button" disabled={busy} aria-pressed={id === currentCanvas} onClick={() => selectCanvas(id)}
+              onKeyDown={event => {
+                if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+                event.preventDefault()
+                moveCanvas(id, index + (event.key === 'ArrowUp' ? -1 : 1))
+              }} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
               <span className="canvas-thumbnail" aria-hidden="true"
                 style={{ backgroundColor: layout?.page.background }}>
                 {item ? <Thumbnail blob={item.blob}/> : layout?.page.images[0] ?
@@ -436,16 +502,33 @@ function App() {
               <span className="canvas-list-label"><strong>{index + 1}. {item?.name ?? layout?.name}</strong>
                 {item && <small>{item.marks.length} 条标注</small>}</span>
             </Button>
+            <Popover>
+              <PopoverTrigger asChild>
+                <IconButton danger className="canvas-card-delete" size="1" label="移除画布" title="移除画布" icon={TrashIcon} disabled={busy}/>
+              </PopoverTrigger>
+              <PopoverContent side="right" align="end" sideOffset={8}
+                aria-label="确认删除画布" className="canvas-delete-confirmation">
+                <p className="canvas-delete-title">删除这张画布？</p>
+                <p>画布和其中的内容将一起删除。</p>
+                <div className="actions">
+                  <PopoverClose asChild><Button size="1">取消</Button></PopoverClose>
+                  <PopoverClose asChild><Button size="1" danger variant="solid" onClick={() => removeCanvas(id)}>删除画布</Button></PopoverClose>
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
         })}</div>
-        {currentCanvas && <div className="photo-tools">
-          <IconButton label="上移" icon={ArrowUpIcon} disabled={busy || order[0] === currentCanvas} onClick={() => moveCanvas(currentCanvas, order.indexOf(currentCanvas) - 1)}/>
-          <IconButton label="下移" icon={ArrowDownIcon} disabled={busy || order.at(-1) === currentCanvas} onClick={() => moveCanvas(currentCanvas, order.indexOf(currentCanvas) + 1)}/>
-          <IconButton label="移除" title="移除画布" icon={TrashIcon} disabled={busy} onClick={removeCanvas}/>
-        </div>}
-        {previousDraft && <Button className="restore-draft" disabled={busy} onClick={() => changeDraft(false)}>恢复上一份</Button>}
         </div>
-      </nav>
+        <div className="canvas-sidebar-footer">
+          <IconButton showLabel={!canvasListCollapsed} className="primary project-manager-button" icon={LayersIcon}
+            label="管理 PPT" disabled={busy || !projectsReady} onClick={openProjectManager}/>
+          <IconButton className="sidebar-toggle" size="2"
+            label={canvasListCollapsed ? '展开画布列表' : '收拢画布列表'}
+            icon={canvasListCollapsed ? ChevronRightIcon : ChevronLeftIcon}
+            aria-controls="canvas-list-body" aria-expanded={!canvasListCollapsed}
+            onClick={() => setCanvasListCollapsed(!canvasListCollapsed)}/>
+        </div>
+      </nav>}
       {frontPage && <section className="layout-workspace">
         <FrontEditor key={frontPage.id} choosePdf={choosePdf} deviceSizes={project?.deviceSizes ?? {}}
           saveDeviceSize={(type: DeviceType, size: DeviceSize) => setProject(previous => previous && {
@@ -453,7 +536,7 @@ function App() {
           })}
           gallery={project?.gallery ?? []} saveGalleryImage={saveGalleryImage} removeGalleryImage={removeGalleryImage} language={language} changeLanguage={changeLanguage}
           lastMaterial={project?.lastMaterial}
-          rememberMaterial={(lastMaterial: MaterialSelection) => setProject(previous => previous && { ...previous, lastMaterial })} busy={busy} openLexicon={() => setLexicon(true)} exportPpt={requestExport}
+          rememberMaterial={(lastMaterial: MaterialSelection) => setProject(previous => previous && { ...previous, lastMaterial })} busy={busy} openLexicon={() => setLexicon(true)}
           status={[status, saved].filter(Boolean).join(' · ')}
           rename={name => updateCanvas({ ...frontPage, name }, '重命名画布', 'canvas-name')}
           history={{ labels: canvasHistory?.steps.map(step => step.label) ?? ['打开画布'],
@@ -479,12 +562,11 @@ function App() {
         <span>{Math.round(zoom * 100)}%</span>
         <IconButton label="放大" icon={ZoomInIcon} onClick={() => setZoom(Math.min(8, zoom * 1.25))}/>
         <IconButton label="适应窗口" icon={EnterFullScreenIcon} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}/>
-        <IconButton showLabel className="primary" label="导出 PPT" icon={DownloadIcon} disabled={busy || !order.length} onClick={requestExport}/>
       </div></div>
       <div className={'canvas' + (panning ? ' panning' : '')} ref={canvas}>
         {!photo && <div className="canvas-empty">
-          <p>{project ? (canvasListCollapsed ? '展开左侧列表后新建画布' : '点击左侧的 ＋ 新建画布') : '正在打开画布…'}</p>
-          {project && <IconButton showLabel label="导入 PDF" icon={FileTextIcon} onClick={choosePdf}/>}
+          {projectsReady ? <IconButton showLabel className="primary" label="新建 PPT" icon={PlusIcon}
+            onClick={openProjectManager}/> : <p>正在读取本地项目…</p>}
         </div>}
         {activePicture && <Stage width={size.width} height={size.height}>
           <Layer>
@@ -557,7 +639,7 @@ function App() {
       </div>
       <footer><span>{locked ? '连续标注 · ' + lockedText + ' · Esc 退出' : panning ? '拖动画布平移' : legacyMarkMode ? '点击部件选材 · 拖动标签和箭头' : '选择「材料标注」后点击图片'}</span><span role="status" title={status}>{status || (activePicture ? width + ' × ' + height + ' px' : '')}</span><span className={saved.includes('失败') ? 'save-error' : ''}>{saved}</span></footer>
     </section>
-    <aside><h2>标注 <Badge color="gray" variant="soft">{marks.length}</Badge></h2>
+    <aside><h2>标注 <Badge variant="secondary">{marks.length}</Badge></h2>
       {photo && <LabelLanguageSelect value={language} onChange={changeLanguage}/>}
       {marks.length === 0 && <p className="empty">选择「材料标注」后，点击效果图上的部件。</p>}
       {marks.map((mark, index) => <Button key={mark.id} className="entry" aria-pressed={selected === mark.id} onClick={() => {
@@ -568,7 +650,7 @@ function App() {
       {chosen && <div className="selection">
         <IconButton label="编辑文字" icon={Pencil2Icon} onClick={() => edit(chosen)}/>
         <Button aria-pressed={locked?.text === chosen.text} onClick={() => { setLocked(locked?.text === chosen.text ? undefined : chosen); setLegacyMarkMode(true); setPicker(undefined); setPanning(false) }}>连续标注</Button>
-        <IconButton label="删除" icon={TrashIcon} onClick={remove}/>
+        <IconButton danger label="删除" icon={TrashIcon} onClick={remove}/>
       </div>}
     </aside></div></main>
     {pdfFile && <Modal title="导入 PDF" close={() => { if (!importingPdf) setPdfFile(undefined) }}>
@@ -580,30 +662,70 @@ function App() {
         }}/>
       </Suspense>
     </Modal>}
-    {exportName !== undefined && <Modal title="导出 PPT" close={() => setExportName(undefined)}>
-      <form className="export-form" onSubmit={event => {
-        event.preventDefault()
-        if (!exportName.trim()) return
-        setExportName(undefined)
-        void exportPpt(exportName)
-      }}>
-        <label>文件名<input value={exportName} maxLength={120} autoFocus
-          onFocus={event => event.currentTarget.select()} onChange={event => setExportName(event.target.value)}/></label>
-        <div className="actions">
-          <Button onClick={() => setExportName(undefined)}>取消</Button>
-          <Button type="submit" className="primary" disabled={!exportName.trim()}>确认导出</Button>
-        </div>
-      </form>
-    </Modal>}
-    {exported && <Modal title="PPT 已生成" close={() => { if (!busy) setExported(undefined) }}>
-      <div className="export-result">
-        <p className="exported-filename">{exported}</p>
-        <p>新建时会把当前画布存为上一份草稿，并保留词库和图库。</p>
-        {status.startsWith('操作失败') && <p role="alert" className="save-error">{status}</p>}
-        <div className="actions">
-          <Button disabled={busy} onClick={() => setExported(undefined)}>继续编辑</Button>
-          <Button className="primary" disabled={busy} onClick={() => changeDraft(true)}>新建空白 PPT</Button>
-        </div>
+    {projectManager && <Modal title="PPT 项目" side="right" close={() => { if (!busy) setProjectManager(false) }}>
+      <div className="project-manager" ref={setManagerContent}>
+        {projectToExport ? <form className="export-form" onSubmit={event => {
+          event.preventDefault()
+          if (!busy && exportName.trim()) void exportPpt(projectToExport, exportName)
+        }}>
+          <label>文件名<Input value={exportName} maxLength={120} autoFocus
+            onFocus={event => event.currentTarget.select()} onChange={event => setExportName(event.target.value)}/></label>
+          <div className="actions">
+            <Button disabled={busy} onClick={() => setProjectToExport(undefined)}>返回项目列表</Button>
+            <Button type="submit" className="primary" disabled={busy || !exportName.trim()}>确认导出</Button>
+          </div>
+        </form> : <>
+          <form className="project-create" onSubmit={event => { event.preventDefault(); createProject() }}>
+            <label>项目名称<Input value={projectName} placeholder="未命名项目" maxLength={100} autoFocus
+              onChange={event => setProjectName(event.target.value)}/></label>
+            <Button type="submit" className="primary" disabled={busy || !projectsReady}>新建 PPT</Button>
+          </form>
+          <div className="managed-project-scroll">
+            <table className="managed-projects" aria-label="PPT 项目">
+              <thead><tr>
+                <th scope="col">项目名称</th><th scope="col">页数</th><th scope="col">操作</th>
+              </tr></thead>
+              <tbody>
+                {projects.slice(firstProjectIndex, firstProjectIndex + projectsPerPage).map(item => <tr key={item.id}>
+                  <th scope="row" className="managed-project-name">
+                    <strong>{item.name}</strong>{project?.id === item.id && <Badge variant="secondary">当前项目</Badge>}
+                  </th>
+                  <td>{item.pages}</td>
+                  <td><div className="actions">
+                    <Button size="1" disabled={busy} onClick={() => openProject(item.id)}>使用</Button>
+                    <Button size="1" disabled={busy || !item.pages} onClick={() => {
+                      setProjectToExport(item.id)
+                      setExportName(pptBaseName(item.name))
+                    }}>导出 PPT</Button>
+                    <Popover>
+                      <PopoverTrigger asChild><IconButton size="1" danger label={'删除项目 ' + item.name} icon={TrashIcon} disabled={busy}/></PopoverTrigger>
+                      <PopoverContent container={managerContent ?? undefined}
+                        aria-label="确认删除项目" className="canvas-delete-confirmation" side="left">
+                        <p className="canvas-delete-title">删除「{item.name}」？</p>
+                        <p>该项目及其中的画布将被删除。</p>
+                        <div className="actions">
+                          <PopoverClose asChild><Button size="1">取消</Button></PopoverClose>
+                          <PopoverClose asChild><Button size="1" danger variant="solid" onClick={() => removeProject(item.id)}>删除项目</Button></PopoverClose>
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div></td>
+                </tr>)}
+                {!projects.length && <tr><td colSpan={3}>还没有项目。新建项目会打开一张空白画布。</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {projects.length > 0 && <nav className="project-pagination" aria-label="项目分页">
+            <span aria-live="polite">共 {projects.length} 个项目 · 第 {currentProjectPage} / {projectPageCount} 页</span>
+            <div className="actions">
+              <Button size="1" disabled={busy || currentProjectPage === 1}
+                onClick={() => setProjectPage(currentProjectPage - 1)}>上一页</Button>
+              <Button size="1" disabled={busy || currentProjectPage === projectPageCount}
+                onClick={() => setProjectPage(currentProjectPage + 1)}>下一页</Button>
+            </div>
+          </nav>}
+        </>}
+        {status && <p role="status" className={status.startsWith('操作失败') ? 'save-error' : undefined}>{status}</p>}
       </div>
     </Modal>}
     {lexicon && project && <Modal title="材料词库" close={() => setLexicon(false)}>
@@ -624,12 +746,17 @@ function Thumbnail({ blob }: { blob: Blob }) {
   return url ? <img src={url} alt="" loading="lazy"/> : null
 }
 
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} aria-label={title} onCancel={event => { event.preventDefault(); close() }}>
-    <div className="modal-heading"><h2>{title}</h2><IconButton label="关闭" icon={Cross2Icon} onClick={close}/></div>{children}
-  </dialog>
+function Modal({ title, close, children, side }: { title: string; close: () => void; children: ReactNode; side?: 'right' }) {
+  return <Dialog open onOpenChange={open => { if (!open) close() }}>
+    <DialogContent className={side === 'right' ? 'app-dialog project-sheet' : 'app-dialog'} aria-describedby={undefined}
+      showCloseButton={false} onInteractOutside={event => event.preventDefault()}>
+      <div className="modal-heading">
+        <DialogTitle>{title}</DialogTitle>
+        <IconButton label="关闭" icon={Cross2Icon} onClick={close}/>
+      </div>
+      {children}
+    </DialogContent>
+  </Dialog>
 }
 
 function Lexicon({ entries, save, remove }: { entries: Material[]; save: (term: Material, index?: number) => void; remove: (index: number) => void }) {
@@ -650,7 +777,7 @@ function Lexicon({ entries, save, remove }: { entries: Material[]; save: (term: 
       setDraft(empty); setEditing(undefined); setError('')
     }}>
       {([['zh', '简体中文'], ['zhHant', '繁體中文'], ['en', '英文标签'], ['aliases', '搜索别名']] as const).map(([key, label]) =>
-        <label key={key}>{label}<input value={draft[key] ?? ''} required={key === 'en'} maxLength={100}
+        <label key={key}>{label}<Input value={draft[key] ?? ''} required={key === 'en'} maxLength={100}
           onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setError('') }}/></label>)}
       <Button type="submit" className="primary">{editing === undefined ? '添加词条' : '保存修改'}</Button>
       {editing !== undefined && <Button type="button" onClick={() => { setEditing(undefined); setDraft(empty); setError('') }}>取消编辑</Button>}
@@ -659,13 +786,13 @@ function Lexicon({ entries, save, remove }: { entries: Material[]; save: (term: 
     <div className="term-list">{entries.map((item, index) => <div className="term-row" key={index}>
       <div><strong>{item.en}</strong><small>{[item.zh, item.zhHant, item.aliases].filter(Boolean).join(' · ')}</small></div>
       <IconButton label="编辑" icon={Pencil2Icon} onClick={() => { setEditing(index); setDraft(item); setError('') }}/>
-      <IconButton label="删除" icon={TrashIcon} onClick={() => { remove(index); setEditing(undefined); setDraft(empty); setError('') }}/>
+      <IconButton danger label="删除" icon={TrashIcon} onClick={() => { remove(index); setEditing(undefined); setDraft(empty); setError('') }}/>
     </div>)}</div>
   </>
 }
 
 createRoot(document.getElementById('root')!).render(
-  <Theme className="app-theme" appearance="light" accentColor="red" grayColor="slate" radius="medium" scaling="100%">
+  <div className="app-theme">
     <App/>
-  </Theme>
+  </div>
 )

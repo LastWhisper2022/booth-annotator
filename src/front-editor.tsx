@@ -1,3 +1,4 @@
+import { normalizeAngle, rotatedSize } from './graphic-rotation'
 import { galleryWithBuiltIns, isBuiltInMaterial } from './gallery-materials'
 import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine } from './annotation-geometry'
 import { editListText, fontWeights, softTextBreak, textFontFamily, textParagraphs, textWeight } from './text-layout'
@@ -5,7 +6,7 @@ import { AnnotationAreaShape, AnnotationArrow } from './annotation-area'
 import { HistoryControls, type HistoryState } from './history-controls'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
 import { Component1Icon, Cross2Icon, EnterFullScreenIcon, FileTextIcon, GridIcon,
-  ImageIcon, LockClosedIcon, LockOpen1Icon, Pencil2Icon, ReaderIcon, TextIcon, TrashIcon } from '@radix-ui/react-icons'
+  ImageIcon, LockClosedIcon, LockOpen1Icon, Pencil2Icon, ReaderIcon, ReloadIcon, TextIcon, TrashIcon } from '@radix-ui/react-icons'
 import { Textarea } from './components/ui/textarea'
 import { Input } from './components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select'
@@ -17,7 +18,7 @@ import { DeviceSymbol } from './device-symbols'
 import { loadImage, type MaterialSelection } from './project'
 
 type Term = { text: string; texts: LabelTexts; search: string }
-type Props = { lastTextStyle?: TextStyle; rememberTextStyle: (style: TextStyle) => void; choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: DeviceSize) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
+type Props = { lastTextStyle?: TextStyle; rememberTextStyle: (style: TextStyle) => void; choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: Partial<DeviceSize>) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
 function SymbolDimensions({ label, point, update }: {
   label: string; point: { w?: number; h?: number }; update: (size: DeviceSize) => void
 }) {
@@ -36,7 +37,7 @@ type RegionDraft = { points: CanvasAnchor[]; image?: SlideImage }
 type LabelRect = { x: number; y: number; w: number; h: number }
 
 function resizeGraphic(size: DeviceSize, delta: CanvasAnchor, position: CanvasAnchor, bounds: LabelRect, centered: boolean) {
-  const { w, h } = size
+  const { w, h } = rotatedSize(size.w, size.h, size.rotation ?? 0)
   const factor = centered ? 2 : 1
   const edgeX = bounds.x + bounds.w - position.x
   const edgeY = bounds.y + bounds.h - position.y
@@ -45,7 +46,7 @@ function resizeGraphic(size: DeviceSize, delta: CanvasAnchor, position: CanvasAn
   const minScale = Math.min(1, Math.max(.06 / w, .06 / h))
   const maxScale = Math.max(1, Math.min(maxWidth / w, maxHeight / h))
   const scale = Math.max(minScale, Math.min(maxScale, 1 + factor * (delta.x * w + delta.y * h) / (w * w + h * h)))
-  return { w: w * scale, h: h * scale }
+  return { w: size.w * scale, h: size.h * scale }
 }
 
 function GraphicResizeHandle({ x, y, label, onPointerDown }: {
@@ -55,6 +56,22 @@ function GraphicResizeHandle({ x, y, label, onPointerDown }: {
     x={x - .12} y={y - .12} width=".17" height=".17" rx=".025" onPointerDown={onPointerDown}>
     <title>{label}</title>
   </rect>
+}
+
+function GraphicRotateHandle({ x, y, onPointerDown }: {
+  x: number; y: number; onPointerDown: (event: PointerEvent<SVGCircleElement>) => void
+}) {
+  return <g>
+    <title>拖动旋转</title>
+    <circle className="graphic-rotate-handle" aria-label="拖动旋转" cx={x} cy={y} r=".12" onPointerDown={onPointerDown}/>
+    <path d="M-.052 0a.052 .052 0 1 1 .033 .048M-.052 0l-.025 -.028M-.052 0l.025 -.028"
+      transform={`translate(${x} ${y})`} fill="none" stroke="var(--brand-red)" strokeWidth=".012" pointerEvents="none"/>
+  </g>
+}
+
+function nextRotation(center: CanvasAnchor, previous: CanvasAnchor, current: CanvasAnchor, rotation = 0) {
+  const angle = (point: CanvasAnchor) => Math.atan2(point.y - center.y, point.x - center.x)
+  return normalizeAngle(rotation + (angle(current) - angle(previous)) * 180 / Math.PI)
 }
 
 function CanvasDeleteButton({ x, y, label, onActivate }: {
@@ -182,7 +199,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   function select(id: string) { setSelected(id); setBoundSelection(undefined) }
   const boundImage = boundSelection && page.images.find(item => item.id === boundSelection.imageId)
   const boundPoint = boundSelection && boundImage?.devices[boundSelection.index]
-  const boundDrag = useRef<{ image: SlideImage; index: number; x: number; y: number; resize?: boolean }>(null)
+  const boundDrag = useRef<{ image: SlideImage; index: number; x: number; y: number; resize?: boolean; rotate?: boolean }>(null)
   const selectedItem = page.items?.find(item => item.id === selected)
   const pendingTextCaret = useRef<{ field: HTMLTextAreaElement; position: number }>(null)
   useLayoutEffect(() => {
@@ -218,7 +235,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     else if (item.top < viewport.top) list.scrollTop += item.top - viewport.top
   }, [selected, inspector])
   const [objectPreview, setObjectPreview] = useState<CanvasItem>()
-  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; moveArea?: boolean; resizeGraphic?: boolean; widthHandle?: { side: 'left' | 'right'; width: number }; fontHandle?: { w: number; h: number } }>(null)
+  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; moveArea?: boolean; resizeGraphic?: boolean; rotateGraphic?: boolean; widthHandle?: { side: 'left' | 'right'; width: number }; fontHandle?: { w: number; h: number } }>(null)
   const addObject = (x: number, y: number, content: Omit<Extract<CanvasItem, { text: string }>, 'id' | 'x' | 'y'> | Omit<Device, 'x' | 'y'> | { material: GalleryImage }) => {
     const item = { id: crypto.randomUUID(), x, y, ...content }
     updatePage({ ...page, items: [...(page.items ?? []), item] }, 'type' in item ? '放置' + item.type : 'material' in item ? '放置材料图' : item.anchor ? '添加材料标注' : '插入文字')
@@ -359,7 +376,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     setRegionDraft({ points: [next], image })
     setRegionCursor(next)
   }
-  function startGraphicResize(event: PointerEvent<SVGRectElement>) {
+  function startGraphicGesture(event: PointerEvent<SVGElement>) {
     if (event.button !== 0) return
     event.stopPropagation()
     svg.current?.focus({ preventScroll: true })
@@ -452,14 +469,24 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     }
   }
 
-  function updateBoundPoint(point: Device | undefined, label: string) {
+  function commitGraphicRotation(item: CanvasItem) {
+    putObject(item, '旋转材料图形')
+    if ('type' in item) saveDeviceSize(item.type, { rotation: item.rotation })
+    if ('material' in item) {
+      const source = gallery.find(entry => entry.id === item.material.id)
+      if (source) saveGalleryImage({ ...source, rotation: item.material.rotation })
+    }
+  }
+
+  function updateBoundPoint(point: Device | undefined, label: string, rotate = false) {
     if (!boundSelection || !boundPoint || !boundImage) return
     const index = boundSelection.index
     const devices = point ? boundImage.devices.map((item, position) => position === index ? point : item) :
       boundImage.devices.filter((_, position) => position !== index)
     put({ ...boundImage, devices }, label)
-    if (point) rememberPointSize(point)
-    else setBoundSelection(undefined)
+    if (!point) setBoundSelection(undefined)
+    else if (rotate) saveDeviceSize(point.type, { rotation: point.rotation })
+    else rememberPointSize(point)
   }
 
   function deleteControl(origin: CanvasAnchor, x: number, y: number, label: string, onActivate: (keyboard: boolean) => void) {
@@ -709,6 +736,16 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         {'type' in selectedGraphic && <SymbolDimensions label="选中点位尺寸" key={selectedGraphic.id} point={selectedGraphic}
           update={size => commitGraphicSize({ ...selectedGraphic, ...size }, '调整点位尺寸')}/>}
         </>}
+        {(boundPoint || selectedGraphic) && <div className="graphic-rotation-controls">
+          <span>{(boundPoint?.rotation ?? (selectedGraphic && ('material' in selectedGraphic
+            ? selectedGraphic.material.rotation : selectedGraphic.rotation)) ?? 0)}°</span>
+          <IconButton size="1" showLabel label="顺时针 90°" icon={ReloadIcon} onClick={() => {
+            if (boundPoint) updateBoundPoint({ ...boundPoint, rotation: normalizeAngle((boundPoint.rotation ?? 0) + 90) }, '旋转点位', true)
+            else if (selectedGraphic) commitGraphicRotation('material' in selectedGraphic
+              ? { ...selectedGraphic, material: { ...selectedGraphic.material, rotation: normalizeAngle((selectedGraphic.material.rotation ?? 0) + 90) } }
+              : { ...selectedGraphic, rotation: normalizeAngle((selectedGraphic.rotation ?? 0) + 90) })
+          }}/>
+        </div>}
         <p>{tool || activeMaterial ? '点击画布放置，按 Esc 结束。' : '选择图形或材料图，再点击画布放置。'}</p>
       </section>}
       {inspector === 'annotation' && <section className="panel-section annotation-panel">
@@ -894,11 +931,19 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             return
           }
           if (boundDrag.current) {
-            const { image, index, x, y, resize } = boundDrag.current
+            const { image, index, x, y, resize, rotate } = boundDrag.current
             const position = coordinate(event.clientX, event.clientY)
             const point = image.devices[index]
+            if (rotate) {
+              const center = { x: image.x + point.x * image.w, y: image.y + point.y * image.h }
+              const rotation = nextRotation(center, { x, y }, position, point.rotation)
+              setPreview(rotation === (point.rotation ?? 0) ? undefined : { ...image,
+                devices: image.devices.map((item, at) => at === index ? { ...point, rotation } : item),
+              })
+              return
+            }
             if (resize) {
-              const originalSize = { w: point.w ?? defaultDeviceSize.w, h: point.h ?? defaultDeviceSize.h }
+              const originalSize = { w: point.w ?? defaultDeviceSize.w, h: point.h ?? defaultDeviceSize.h, rotation: point.rotation }
               const size = resizeGraphic(originalSize, { x: position.x - x, y: position.y - y },
                 { x: image.x + point.x * image.w, y: image.y + point.y * image.h }, annotationBounds, true)
               setPreview(size.w === originalSize.w ? undefined : { ...image,
@@ -915,12 +960,21 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             return
           }
           if (objectDrag.current) {
-            const { item, x, y, moveAnchor, moveArea, resizeGraphic: resizingGraphic, fontHandle, widthHandle } = objectDrag.current
+            const { item, x, y, moveAnchor, moveArea, resizeGraphic: resizingGraphic, rotateGraphic, fontHandle, widthHandle } = objectDrag.current
             const point = coordinate(event.clientX, event.clientY)
+            if (rotateGraphic && !('text' in item)) {
+              const material = 'material' in item ? item.material : undefined
+              const center = material ? { x: item.x + material.w / 2, y: item.y + material.h / 2 } : item
+              const initial = 'type' in item ? item.rotation : item.material.rotation
+              const rotation = nextRotation(center, { x, y }, point, initial)
+              setObjectPreview(rotation === (initial ?? 0) ? undefined : 'material' in item
+                ? { ...item, material: { ...item.material, rotation } } : { ...item, rotation })
+              return
+            }
             if (resizingGraphic && !('text' in item)) {
               const material = 'material' in item ? item.material : undefined
               const originalSize = 'type' in item
-                ? { w: item.w ?? defaultDeviceSize.w, h: item.h ?? defaultDeviceSize.h } : item.material
+                ? { w: item.w ?? defaultDeviceSize.w, h: item.h ?? defaultDeviceSize.h, rotation: item.rotation } : item.material
               const size = resizeGraphic(originalSize, { x: point.x - x, y: point.y - y }, item, annotationBounds, !material)
               setObjectPreview(size.w === originalSize.w ? undefined : 'material' in item
                 ? { ...item, material: { ...item.material, ...size } } : { ...item, ...size })
@@ -1009,8 +1063,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           }
           if (preview) {
             const gesture = boundDrag.current
-            put(preview, gesture ? (gesture.resize ? '缩放点位' : '移动点位') : drag.current?.resize ? '缩放图片' : '移动图片')
-            if (gesture?.resize) rememberPointSize(preview.devices[gesture.index])
+            put(preview, gesture ? (gesture.rotate ? '旋转点位' : gesture.resize ? '缩放点位' : '移动点位') : drag.current?.resize ? '缩放图片' : '移动图片')
+            if (gesture?.rotate) {
+              const point = preview.devices[gesture.index]
+              saveDeviceSize(point.type, { rotation: point.rotation })
+            } else if (gesture?.resize) rememberPointSize(preview.devices[gesture.index])
           } else if (markMode && drag.current?.click) {
             const { image, x, y } = drag.current
             startLabel({ imageId: image.id, x: (x - image.x) / image.w, y: (y - image.y) / image.h })
@@ -1018,6 +1075,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           if (objectPreview) {
             const gesture = objectDrag.current
             if (gesture?.fontHandle && 'text' in objectPreview) changeTextStyle(objectPreview, {}, '调整字号')
+            else if (gesture?.rotateGraphic) commitGraphicRotation(objectPreview)
             else if (gesture?.resizeGraphic) commitGraphicSize(objectPreview, '缩放材料图形')
             else putObject(objectPreview, gesture?.widthHandle ? '调整文本框宽度' : gesture?.moveArea ? '移动标注区域' : gesture?.moveAnchor ? '移动标注起点' : '移动对象')
           }
@@ -1067,7 +1125,9 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                 </g>)}
               </>
             })()}
-            {item.devices.map((point, index) => <g key={index} aria-label={point.type} className="placed-device"
+            {item.devices.map((point, index) => {
+              const visual = rotatedSize(point.w ?? defaultDeviceSize.w, point.h ?? defaultDeviceSize.h, point.rotation ?? 0)
+              return <g key={index} aria-label={point.type} className="placed-device"
               transform={`translate(${point.x * item.w} ${point.y * item.h})`}
               onPointerDown={event => {
                 if (event.button !== 0) return
@@ -1084,19 +1144,27 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                 svg.current!.setPointerCapture(event.pointerId)
                 boundDrag.current = { image: item, index, x: position.x, y: position.y }
               }}>
-              <DeviceSymbol type={point.type} w={point.w} h={point.h}
-                selected={boundSelection?.imageId === item.id && boundSelection.index === index}/>
+              <g className="graphic-rotation" transform={`rotate(${point.rotation ?? 0})`}>
+                <DeviceSymbol type={point.type} w={point.w} h={point.h}
+                  selected={boundSelection?.imageId === item.id && boundSelection.index === index}/>
+              </g>
               {boundSelection?.imageId === item.id && boundSelection.index === index &&
-                <GraphicResizeHandle x={(point.w ?? defaultDeviceSize.w) / 2} y={(point.h ?? defaultDeviceSize.h) / 2}
+                <GraphicRotateHandle x={-visual.w / 2} y={-visual.h / 2 - .19} onPointerDown={event => {
+                  const start = startGraphicGesture(event)
+                  if (start) boundDrag.current = { image: item, index, x: start.x, y: start.y, rotate: true }
+                }}/>}
+              {boundSelection?.imageId === item.id && boundSelection.index === index &&
+                <GraphicResizeHandle x={visual.w / 2} y={visual.h / 2}
                   label="缩放点位" onPointerDown={event => {
-                    const start = startGraphicResize(event)
+                    const start = startGraphicGesture(event)
                     if (start) boundDrag.current = { image: item, index, x: start.x, y: start.y, resize: true }
                   }}/>}
               {boundSelection?.imageId === item.id && boundSelection.index === index &&
                 deleteControl({ x: item.x + point.x * item.w, y: item.y + point.y * item.h },
-                  (point.w ?? defaultDeviceSize.w) / 2 - .06, -(point.h ?? defaultDeviceSize.h) / 2 - .29,
+                  visual.w / 2 - .06, -visual.h / 2 - .29,
                   '删除图形', activateGraphicDeletion)}
-            </g>)}
+              </g>
+            })}
             {item.id === selected && <rect width={item.w} height={item.h} fill="none" stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
             {item.id === selected && !item.locked && !tool && !activeMaterial && <rect aria-label="缩放图片" x={item.w - .09} y={item.h - .09} width=".18" height=".18"
               fill="#fff" stroke="#bf1c13" strokeWidth=".024" style={{ cursor: 'nwse-resize' }}
@@ -1155,6 +1223,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             w: item.textWidth ?? Math.min(slideWidth - item.x, Math.max(...textLines.map(({ line, indent }) => indent + canvasLabelBox(line, item.font).w + Math.max(0, [...line].length - 1) * (item.letterSpacing ?? 0) / 72))),
             h: item.font / 72 * (lineHeight * Math.max(0, textLines.length - 1) + defaultTextLineHeight + .12),
           } : undefined
+          const graphic = 'text' in item ? undefined : 'material' in item ? item.material : {
+            w: item.w ?? defaultDeviceSize.w, h: item.h ?? defaultDeviceSize.h, rotation: item.rotation,
+          }
+          const visualSize = graphic && rotatedSize(graphic.w, graphic.h, graphic.rotation ?? 0)
+          const center = 'material' in item ? { x: item.material.w / 2, y: item.material.h / 2 } : { x: 0, y: 0 }
           const deleteWidth = textHandle?.w ?? (selected === item.id && materialAnchor && !anchor ? box?.w : undefined)
           const deleteLabel = materialAnchor ? '删除标注' : '删除文字'
           const leader = 'text' in item && materialAnchor && box &&
@@ -1198,23 +1271,28 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                   <tspan x={0} y={y}>{marker}</tspan><tspan x={indent} y={y}>{line || ' '}</tspan>
                 </tspan> : <tspan key={index} x={item.anchor ? .12 : indent} y={y}>{line || ' '}</tspan>
               })}
-            </text> : 'material' in item ? <>
-              <image href={item.material.data} width={item.material.w} height={item.material.h} preserveAspectRatio="none"/>
-              {selected === item.id && <rect width={item.material.w} height={item.material.h} fill="none"
-                stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
-            </> : <DeviceSymbol type={item.type} w={item.w} h={item.h} selected={selected === item.id}/>}
-            {selected === item.id && !('text' in item) &&
-              <GraphicResizeHandle
-                x={'material' in item ? item.material.w : (item.w ?? defaultDeviceSize.w) / 2}
-                y={'material' in item ? item.material.h : (item.h ?? defaultDeviceSize.h) / 2}
+            </text> : graphic && <g className="graphic-rotation"
+              transform={`rotate(${graphic.rotation ?? 0} ${center.x} ${center.y})`}>
+              {'material' in item ? <>
+                <image href={item.material.data} width={item.material.w} height={item.material.h} preserveAspectRatio="none"/>
+                {selected === item.id && <rect width={item.material.w} height={item.material.h}
+                  fill="none" stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
+              </> : <DeviceSymbol type={item.type} w={item.w} h={item.h} selected={selected === item.id}/>}
+            </g>}
+            {selected === item.id && visualSize && <>
+              <GraphicRotateHandle x={center.x - visualSize.w / 2} y={center.y - visualSize.h / 2 - .19}
+                onPointerDown={event => {
+                  const start = startGraphicGesture(event)
+                  if (start) objectDrag.current = { item, x: start.x, y: start.y, rotateGraphic: true }
+                }}/>
+              <GraphicResizeHandle x={center.x + visualSize.w / 2} y={center.y + visualSize.h / 2}
                 label={'material' in item ? '缩放材料图' : '缩放点位'} onPointerDown={event => {
-                  const start = startGraphicResize(event)
+                  const start = startGraphicGesture(event)
                   if (start) objectDrag.current = { item, x: start.x, y: start.y, resizeGraphic: true }
-                }}/>}
-            {selected === item.id && !('text' in item) && deleteControl(item,
-              'material' in item ? item.material.w - .12 : (item.w ?? defaultDeviceSize.w) / 2 - .06,
-              'material' in item ? -.29 : -(item.h ?? defaultDeviceSize.h) / 2 - .29,
-              '删除图形', activateGraphicDeletion)}
+                }}/>
+              {deleteControl(item, center.x + visualSize.w / 2 - .10,
+                center.y - visualSize.h / 2 - .29, '删除图形', activateGraphicDeletion)}
+            </>}
             {deleteWidth !== undefined && deleteControl(item, deleteWidth - .12, -.29, deleteLabel,
               keyboard => removeText(item.id, keyboard))}
             {textHandle && <>

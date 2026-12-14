@@ -1,3 +1,4 @@
+import { rotateOffset } from './graphic-rotation'
 import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, roundedAreaRadius } from './annotation-geometry'
 import { pptTextFace, textBoxLines, textFontFamily, textParagraphs, textWeight } from './text-layout'
 import type { LabelLanguage } from './ppt'
@@ -11,24 +12,34 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
   ppt.layout = 'Booth'
   ppt.title = title
   ppt.theme = { headFontFace: 'Arial', bodyFontFace: 'Arial' }
-  const addDevice = (slide: ReturnType<typeof ppt.addSlide>, point: Pick<Device, 'type' | 'w' | 'h'>, x: number, y: number) => {
+  const addDevice = (slide: ReturnType<typeof ppt.addSlide>, point: Pick<Device, 'type' | 'w' | 'h' | 'rotation'>, x: number, y: number) => {
     const symbol = deviceSymbols[point.type]
     const scaleX = (point.w ?? defaultDeviceSize.w) / defaultDeviceSize.w
     const scaleY = (point.h ?? defaultDeviceSize.h) / defaultDeviceSize.h
     const line = { color: symbol.color, width: .95 * Math.min(scaleX, scaleY) }
+    const rotate = point.rotation ?? 0
     slide.addShape(symbol.outline, {
       x: x - symbolRadius * scaleX, y: y - symbolRadius * scaleY, w: 2 * symbolRadius * scaleX, h: 2 * symbolRadius * scaleY,
-      fill: { color: 'FFFFFF' }, line,
+      fill: { color: 'FFFFFF' }, line, rotate,
     })
-    if (symbol.bulb) slide.addShape(ppt.ShapeType.ellipse, {
-      x: x - bulbRadius * scaleX, y: y + (bulbCenterY - bulbRadius) * scaleY, w: 2 * bulbRadius * scaleX, h: 2 * bulbRadius * scaleY,
-      line,
-    })
-    for (const [x1, y1, x2, y2] of symbol.lines) slide.addShape(ppt.ShapeType.line, {
-      x: x + Math.min(x1, x2) * scaleX, y: y + Math.min(y1, y2) * scaleY, w: Math.abs(x2 - x1) * scaleX, h: Math.abs(y2 - y1) * scaleY,
-      flipH: x1 > x2, flipV: y1 > y2, line,
-    })
+    if (symbol.bulb) {
+      const center = rotateOffset(0, bulbCenterY * scaleY, rotate)
+      slide.addShape(ppt.ShapeType.ellipse, {
+        x: x + center.x - bulbRadius * scaleX, y: y + center.y - bulbRadius * scaleY,
+        w: 2 * bulbRadius * scaleX, h: 2 * bulbRadius * scaleY, line, rotate,
+      })
+    }
+    for (const [x1, y1, x2, y2] of symbol.lines) {
+      const start = rotateOffset(x1 * scaleX, y1 * scaleY, rotate)
+      const end = rotateOffset(x2 * scaleX, y2 * scaleY, rotate)
+      slide.addShape(ppt.ShapeType.line, {
+        x: x + Math.min(start.x, end.x), y: y + Math.min(start.y, end.y),
+        w: Math.abs(end.x - start.x), h: Math.abs(end.y - start.y),
+        flipH: start.x > end.x, flipV: start.y > end.y, line,
+      })
+    }
   }
+
   for (const { page, legacy: key, name } of layouts) {
     const slide = ppt.addSlide()
     if (page.background) slide.background = { color: page.background.slice(1) }
@@ -124,7 +135,7 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
       }
       else if ('material' in item) {
         const { data, w, h } = item.material
-        slide.addImage({ data, x: item.x, y: item.y, w, h })
+        slide.addImage({ data, x: item.x, y: item.y, w, h, rotate: item.material.rotation })
       } else addDevice(slide, item, item.x, item.y)
     }
     const rows = key === 'overview' ? configuration(front) : []

@@ -3,8 +3,8 @@ export const slideWidth = 40 / 3
 export const slideHeight = 7.5
 export const deviceTypes = ['灯具', '插座'] as const
 export type DeviceType = typeof deviceTypes[number]
-export type DeviceSize = { w: number; h: number }
-export type Device = { type: DeviceType; x: number; y: number; w?: number; h?: number }
+export type DeviceSize = { w: number; h: number; rotation?: number }
+export type Device = { type: DeviceType; x: number; y: number } & Partial<DeviceSize>
 export const defaultDeviceSize: DeviceSize = { w: .27, h: .27 }
 export const defaultGridColor = '#2b6caa'
 export type Grid = { width: number; depth: number; step: number; color?: string }
@@ -25,7 +25,7 @@ export function resolveAnchor(anchor: CanvasAnchor, images: SlideImage[]): Point
   const image = anchor.imageId && images.find(item => item.id === anchor.imageId)
   return image ? { x: image.x + image.w * anchor.x, y: image.y + image.h * anchor.y } : anchor
 }
-export type GalleryImage = { id: string; name: string; data: string; w: number; h: number }
+export type GalleryImage = { id: string; name: string; data: string } & DeviceSize
 export const canvasFonts = [
   { name: 'Noto Sans SC', label: '思源黑体', fallback: 'sans-serif' },
   { name: 'Microsoft YaHei', label: '微软雅黑', fallback: 'PingFang SC, sans-serif' },

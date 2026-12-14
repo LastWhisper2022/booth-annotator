@@ -407,3 +407,7 @@ main.no-project { grid-template-columns:minmax(0, 1fr) }
 
 .text-spacing-row label { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; font-weight:600 }
 .text-spacing-row input { height:36px; padding-inline:6px; font-variant-numeric:tabular-nums }
+
+.graphic-rotate-handle { fill:#fff; stroke:var(--brand-red); stroke-width:.022; cursor:grab }
+.graphic-rotate-handle:hover { fill:#faece9 }
+.graphic-rotation-controls { display:flex; justify-content:space-between; align-items:center; gap:8px; font-variant-numeric:tabular-nums }

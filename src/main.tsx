@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { Stage, Layer, Image as Picture, Arrow, Rect, Text, Circle, Group } from 'react-konva'
 import { appendSlides, photoFont, labelWidth, labelEdge, type LabelLanguage, type LabelTexts, type Mark, type Point } from './ppt'
 import { decodePhoto, deleteProject, getProject, initializeProjects, listProjects, saveProject, type ProjectSummary, type Material, type MaterialSelection, type Photo, type Project } from './project'
-import { emptyFront, emptyPage, type LayoutCanvas, type Front, type GalleryImage, type DeviceType, type DeviceSize } from './deck'
+import { defaultDeviceSize, emptyFront, emptyPage, type LayoutCanvas, type Front, type GalleryImage, type DeviceType, type DeviceSize } from './deck'
 import { canvasOrder, layoutCanvases } from './canvases'
 import { FrontEditor } from './front-editor'
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './components/ui/popover'
@@ -532,8 +532,8 @@ function App() {
       </nav>}
       {frontPage && <section className="layout-workspace">
         <FrontEditor key={frontPage.id} choosePdf={choosePdf} deviceSizes={project?.deviceSizes ?? {}}
-          saveDeviceSize={(type: DeviceType, size: DeviceSize) => setProject(previous => previous && {
-            ...previous, deviceSizes: { ...previous.deviceSizes, [type]: size },
+          saveDeviceSize={(type: DeviceType, size: Partial<DeviceSize>) => setProject(previous => previous && {
+            ...previous, deviceSizes: { ...previous.deviceSizes, [type]: { ...defaultDeviceSize, ...previous.deviceSizes?.[type], ...size } },
           })}
           gallery={project?.gallery ?? []} saveGalleryImage={saveGalleryImage} removeGalleryImage={removeGalleryImage} language={language} changeLanguage={changeLanguage}
           lastTextStyle={project?.lastTextStyle}

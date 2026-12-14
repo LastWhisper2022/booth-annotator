@@ -1,7 +1,9 @@
+import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, roundedAreaRadius } from './annotation-geometry'
+import { pptTextFace, textBoxLines, textFontFamily, textParagraphs, textWeight } from './text-layout'
 import type { LabelLanguage } from './ppt'
 import PptxGenJS from 'pptxgenjs'
 import { bulbCenterY, bulbRadius, deviceSymbols, symbolRadius } from './device-symbols'
-import { canvasLabelBox, canvasText, configuration, defaultDeviceSize, gridLines, resolveAnchor, slideHeight, slideWidth, type Device, type Front, type LayoutCanvas } from './deck'
+import { areaBounds, canvasLabelBox, canvasText, configuration, defaultDeviceSize, defaultGridColor, defaultTextLineHeight, gridLines, resolveAnchor, slideHeight, slideWidth, type Device, type Front, type LayoutCanvas } from './deck'
 
 export async function createFront(title: string, front: Front, layouts: LayoutCanvas[], language: LabelLanguage) {
   const ppt = new PptxGenJS()
@@ -41,37 +43,82 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
       if (grid) {
         for (const value of gridLines(grid.width, grid.step)) {
           const at = x + w * value / grid.width
-          slide.addShape(ppt.ShapeType.line, { x: at, y, w: 0, h, line: { color: '2B6CAA', width: .7 } })
+          slide.addShape(ppt.ShapeType.line, { x: at, y, w: 0, h, line: { color: (grid.color ?? defaultGridColor).slice(1).toUpperCase(), width: .7 } })
           slide.addText(value.toFixed(2).replace(/\.?0+$/, '') + ' m', { x: at - .25, y: y - .22, w: .5, h: .2, margin: 0, align: 'center', fontSize: 8 })
         }
         for (const value of gridLines(grid.depth, grid.step)) {
           const at = y + h * value / grid.depth
-          slide.addShape(ppt.ShapeType.line, { x, y: at, w, h: 0, line: { color: '2B6CAA', width: .7 } })
+          slide.addShape(ppt.ShapeType.line, { x, y: at, w, h: 0, line: { color: (grid.color ?? defaultGridColor).slice(1).toUpperCase(), width: .7 } })
           slide.addText(value.toFixed(2).replace(/\.?0+$/, '') + ' m', { x: x - .52, y: at - .1, w: .49, h: .2, margin: 0, align: 'right', fontSize: 8 })
         }
       }
       for (const point of image.devices) addDevice(slide, point, x + w * point.x, y + h * point.y)
     }
     for (const item of page.items ?? []) {
+      if (!('text' in item) || !item.area) continue
+      const { kind, color } = item.area
+      const glow = item.area.glow ? areaGlowStrength(item.area) / 60 : 0
+      const points = item.area.points.map(point => resolveAnchor(point, page.images))
+      const bounds = areaBounds(points)
+      const hex = color.slice(1).toUpperCase()
+      const options: PptxGenJS.ShapeProps = {
+        ...bounds,
+        line: { color: hex, width: 1.94 + 1.3 * Math.min(1, glow), dashType: item.dashed ? 'dash' : 'solid' },
+        ...(glow > 0 ? { shadow: { type: 'outer', color: hex, blur: 9 * glow, offset: .01, opacity: Math.min(.95, .8 * glow) } } : {}),
+        ...(areaIsFilled(item.area) ? { fill: { color: hex, transparency: areaTransparency(item.area) } } : {}),
+      }
+      if (kind === 'polygon') {
+        // PptxGenJS supports custom geometry at runtime but omits it from its shape types.
+        slide.addShape('custGeom' as PptxGenJS.SHAPE_NAME, {
+          ...options,
+          points: [...points.map(point => ({ x: point.x - bounds.x, y: point.y - bounds.y })), { close: true }],
+        })
+      } else {
+        slide.addShape(kind === 'rounded' ? ppt.ShapeType.roundRect : ppt.ShapeType.rect, {
+          ...options, ...(kind === 'rounded' ? { rectRadius: roundedAreaRadius(bounds.w, bounds.h) } : {}),
+        })
+      }
+    }
+    for (const item of page.items ?? []) {
       if ('text' in item) {
         const text = canvasText(item, language)
+        if (item.fontFamily === 'Noto Sans SC') {
+          await document.fonts.load(`${textWeight(item)} ${item.font}px ${textFontFamily(item)}`, text)
+        }
         const box = canvasLabelBox(text, item.font)
         if (item.anchor) {
-          const anchor = resolveAnchor(item.anchor, page.images)
-          const x = Math.max(item.x, Math.min(item.x + box.w, anchor.x))
-          const y = Math.max(item.y, Math.min(item.y + box.h, anchor.y))
+          const { start: anchor, end: { x, y } } = annotationLeader(resolveAnchor(item.anchor, page.images),
+            { ...box, x: item.x, y: item.y }, item.area, page.images)
           slide.addShape(ppt.ShapeType.line, {
             x: Math.min(anchor.x, x), y: Math.min(anchor.y, y),
             w: Math.abs(x - anchor.x), h: Math.abs(y - anchor.y),
             flipH: anchor.x > x, flipV: anchor.y > y,
-            line: { color: 'CF292F', width: 1.3, endArrowType: 'triangle' },
+            line: { color: (item.lineColor ?? defaultAnnotationLine).slice(1).toUpperCase(),
+              width: 1.3, endArrowType: 'triangle', dashType: item.dashed ? 'dash' : 'solid' },
           })
         }
-        slide.addText(text, { x: item.x, y: item.y,
-          w: item.anchor ? box.w : Math.max(.2, slideWidth - item.x - .1),
+        const paragraphs = item.list ? textParagraphs(text, item) : undefined
+        const content: string | PptxGenJS.TextProps[] = paragraphs
+          ? paragraphs.flatMap(({ list, indent, lines }, index) => lines.map((line, lineIndex) => ({
+              text: line || ' ',
+              options: {
+                softBreakBefore: lineIndex > 0,
+                breakLine: lineIndex === lines.length - 1 && index < paragraphs.length - 1,
+                bullet: lineIndex > 0 || !list ? false : list === 'ordered'
+                  ? { type: 'number', indent: indent * 72 }
+                  : { characterCode: '2022', indent: indent * 72 },
+              },
+            })))
+          : item.textWidth === undefined ? text : textBoxLines(text, item, item.textWidth).join('\n')
+        slide.addText(content, { x: item.x, y: item.y,
+          w: item.anchor ? box.w : item.textWidth ?? Math.max(.2, slideWidth - item.x - .1),
           h: item.anchor ? box.h : Math.max(.2, slideHeight - item.y),
           valign: item.anchor ? 'middle' : 'top', margin: item.anchor ? [0, 6, 0, 6] : 0,
-          fontSize: item.font, fontFace: item.fontFamily, bold: item.bold, color: item.color.slice(1),
+          fontSize: item.font, ...pptTextFace(item), color: item.color.slice(1),
+          charSpacing: item.letterSpacing,
+          ...(item.textWidth !== undefined ? { wrap: false } : {}),
+          ...(item.lineHeight !== undefined ? { lineSpacing: item.font * item.lineHeight }
+            : item.textWidth !== undefined ? { lineSpacingMultiple: defaultTextLineHeight } : {}),
           ...(item.anchor ? { fill: { color: 'FFFFFF' }, line: { color: 'CF292F' }, wrap: false } : {}),
         })
       }

@@ -52,6 +52,15 @@ export async function appendSlides(template: Blob, slides: Slide[], order?: numb
     presentation.documentElement.insertBefore(list, size)
   }
   const lastSlideNumber = Math.max(0, ...Object.keys(zip.files).map(name => Number(/^ppt\/slides\/slide(\d+)\.xml$/.exec(name)?.[1] ?? 0)))
+  // Omit PptxGenJS's explicit restart on every paragraph so PowerPoint continues numbering.
+  for (let index = 1; index <= lastSlideNumber; index++) {
+    const name = `ppt/slides/slide${index}.xml`
+    const entry = zip.file(name)
+    if (!entry) continue
+    const xml = await entry.async('string')
+    const numbered = xml.replaceAll('<a:buAutoNum type="arabicPeriod" startAt="1"/>', '<a:buAutoNum type="arabicPeriod"/>')
+    if (numbered !== xml) zip.file(name, numbered)
+  }
   const lastSlideId = Math.max(255, ...Array.from(list.children, node => Number(node.getAttribute('id'))))
   const lastRelationshipId = Math.max(0, ...Array.from(relationships.documentElement.children,
     node => Number((node.getAttribute('Id') ?? '').replace(/^rId/, '')) || 0))

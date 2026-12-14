@@ -12,6 +12,7 @@ import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './compone
 import { Badge } from './components/ui/badge'
 import { Input } from './components/ui/input'
 import { Dialog, DialogContent, DialogTitle } from './components/ui/dialog'
+import '@fontsource-variable/noto-sans-sc'
 import './shadcn.css'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
 import { ChevronLeftIcon, ChevronRightIcon, CounterClockwiseClockIcon, LayersIcon,
@@ -362,7 +363,7 @@ function App() {
       const canvas: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 1', page: emptyPage }
       const next = {
         ...newProject(name), materials: project?.materials ?? builtIn, gallery: project?.gallery,
-        deviceSizes: project?.deviceSizes, language: project?.language,
+        deviceSizes: project?.deviceSizes, language: project?.language, lastTextStyle: project?.lastTextStyle,
         layouts: [canvas], order: [canvas.id], canvas: canvas.id,
       }
       await saveProject(next)
@@ -535,6 +536,8 @@ function App() {
             ...previous, deviceSizes: { ...previous.deviceSizes, [type]: size },
           })}
           gallery={project?.gallery ?? []} saveGalleryImage={saveGalleryImage} removeGalleryImage={removeGalleryImage} language={language} changeLanguage={changeLanguage}
+          lastTextStyle={project?.lastTextStyle}
+          rememberTextStyle={lastTextStyle => setProject(previous => previous && { ...previous, lastTextStyle })}
           lastMaterial={project?.lastMaterial}
           rememberMaterial={(lastMaterial: MaterialSelection) => setProject(previous => previous && { ...previous, lastMaterial })} busy={busy} openLexicon={() => setLexicon(true)}
           status={[status, saved].filter(Boolean).join(' · ')}

@@ -1,18 +1,23 @@
+import { galleryWithBuiltIns, isBuiltInMaterial } from './gallery-materials'
+import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine } from './annotation-geometry'
+import { editListText, fontWeights, softTextBreak, textFontFamily, textParagraphs, textWeight } from './text-layout'
+import { AnnotationAreaShape, AnnotationArrow } from './annotation-area'
 import { HistoryControls, type HistoryState } from './history-controls'
 import { Button, IconButton, LabelLanguageSelect } from './ui'
 import { Component1Icon, Cross2Icon, EnterFullScreenIcon, FileTextIcon, GridIcon,
   ImageIcon, LockClosedIcon, LockOpen1Icon, Pencil2Icon, ReaderIcon, TextIcon, TrashIcon } from '@radix-ui/react-icons'
 import { Textarea } from './components/ui/textarea'
 import { Input } from './components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { canvasFonts, canvasLabelBox, canvasText, configuration, defaultDeviceSize, deviceTypes, gridLines, resolveAnchor, slideHeight, slideWidth, type CanvasAnchor, type CanvasItem, type Device, type DeviceSize, type DeviceType, type Front, type FrontPage, type GalleryImage, type LayoutCanvas, type SlideImage } from './deck'
+import { areaBounds, canvasFonts, canvasLabelBox, canvasText, configuration, defaultDeviceSize, defaultGridColor, defaultTextLineHeight, defaultTextStyle, deviceTypes, gridLines, resolveAnchor, slideHeight, slideWidth, type AnnotationArea, type AnnotationAreaKind, type CanvasAnchor, type CanvasItem, type Device, type DeviceSize, type DeviceType, type Front, type FrontPage, type GalleryImage, type LayoutCanvas, type SlideImage, type TextStyle } from './deck'
 import type { LabelLanguage, LabelTexts } from './ppt'
 import { DimensionField } from './dimension-field'
 import { DeviceSymbol } from './device-symbols'
 import { loadImage, type MaterialSelection } from './project'
 
 type Term = { text: string; texts: LabelTexts; search: string }
-type Props = { choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: DeviceSize) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
+type Props = { lastTextStyle?: TextStyle; rememberTextStyle: (style: TextStyle) => void; choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: DeviceSize) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
 function SymbolDimensions({ label, point, update }: {
   label: string; point: { w?: number; h?: number }; update: (size: DeviceSize) => void
 }) {
@@ -24,10 +29,95 @@ function SymbolDimensions({ label, point, update }: {
   </div>
 }
 
-function labelPosition(point: { x: number; y: number }, name: string) {
+const annotationShapes = [['point', '点'], ['rectangle', '矩形'], ['rounded', '圆角矩形'], ['polygon', '多边形']] as const
+const defaultAreaStyle: Pick<AnnotationArea, 'color' | 'glow' | 'glowStrength' | 'filled' | 'transparency'> = { color: '#20c9ff', glow: false }
+type RegionDraft = { points: CanvasAnchor[]; image?: SlideImage }
+
+type LabelRect = { x: number; y: number; w: number; h: number }
+
+function resizeGraphic(size: DeviceSize, delta: CanvasAnchor, position: CanvasAnchor, bounds: LabelRect, centered: boolean) {
+  const { w, h } = size
+  const factor = centered ? 2 : 1
+  const edgeX = bounds.x + bounds.w - position.x
+  const edgeY = bounds.y + bounds.h - position.y
+  const maxWidth = centered ? 2 * Math.min(edgeX, position.x - bounds.x) : edgeX
+  const maxHeight = centered ? 2 * Math.min(edgeY, position.y - bounds.y) : edgeY
+  const minScale = Math.min(1, Math.max(.06 / w, .06 / h))
+  const maxScale = Math.max(1, Math.min(maxWidth / w, maxHeight / h))
+  const scale = Math.max(minScale, Math.min(maxScale, 1 + factor * (delta.x * w + delta.y * h) / (w * w + h * h)))
+  return { w: w * scale, h: h * scale }
+}
+
+function GraphicResizeHandle({ x, y, label, onPointerDown }: {
+  x: number; y: number; label: string; onPointerDown: (event: PointerEvent<SVGRectElement>) => void
+}) {
+  return <rect className="graphic-resize-handle" aria-label={label}
+    x={x - .12} y={y - .12} width=".17" height=".17" rx=".025" onPointerDown={onPointerDown}>
+    <title>{label}</title>
+  </rect>
+}
+
+function CanvasDeleteButton({ x, y, label, onActivate }: {
+  x: number; y: number; label: string; onActivate: (keyboard: boolean) => void
+}) {
+  return <g className="canvas-delete-button" role="button" tabIndex={0} aria-label={label}
+    pointerEvents="all" transform={`translate(${x} ${y})`}
+    onPointerDown={event => {
+      event.stopPropagation()
+      if (event.button === 0) event.preventDefault()
+    }}
+    onClick={() => onActivate(false)}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      onActivate(true)
+    }}>
+    <title>{label}</title>
+    <rect width=".34" height=".34" rx=".055"/>
+    <svg x=".065" y=".065" width=".21" height=".21" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"
+        fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  </g>
+}
+
+function labelPosition(point: { x: number; y: number }, name: string, occupied: LabelRect[], bounds: LabelRect, region?: LabelRect) {
   const box = canvasLabelBox(name, 16)
-  const preferredX = point.x + box.w + .4 > slideWidth ? point.x - box.w - .4 : point.x + .4
-  return { ...box, x: Math.max(0, Math.min(slideWidth - box.w, preferredX)), y: Math.max(0, point.y - .5) }
+  const gap = .3
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+  let best = { ...box, x: bounds.x, y: bounds.y }
+  let bestScore = Infinity
+  for (let ring = 0; ring < 4; ring++) {
+    const offset = gap + ring * .45
+    for (const [dx, dy] of [
+      [offset, -box.h / 2], [-box.w - offset, -box.h / 2],
+      [-box.w / 2, -box.h - offset], [-box.w / 2, offset],
+      [offset, -box.h - offset], [-box.w - offset, -box.h - offset],
+      [offset, offset], [-box.w - offset, offset],
+      ...(region ? [
+        [region.x + region.w - point.x + offset, -box.h / 2],
+        [region.x - point.x - box.w - offset, -box.h / 2],
+        [-box.w / 2, region.y - point.y - box.h - offset],
+        [-box.w / 2, region.y + region.h - point.y + offset],
+      ] : []),
+    ]) {
+      const x = clamp(point.x + dx, bounds.x, bounds.x + bounds.w - box.w)
+      const y = clamp(point.y + dy, bounds.y, bounds.y + bounds.h - box.h)
+      const overlap = occupied.reduce((sum, other) => {
+        const w = Math.max(0, Math.min(x + box.w + .06, other.x + other.w) - Math.max(x - .06, other.x))
+        const h = Math.max(0, Math.min(y + box.h + .06, other.y + other.h) - Math.max(y - .06, other.y))
+        return sum + w * h
+      }, 0)
+      const coversPoint = point.x >= x && point.x <= x + box.w && point.y >= y && point.y <= y + box.h
+      const distance = Math.hypot(point.x - clamp(point.x, x, x + box.w), point.y - clamp(point.y, y, y + box.h))
+      const score = overlap * 1000 + (coversPoint ? 500 : 0) + distance + ring * .02
+      if (score < bestScore) {
+        best = { ...box, x, y }
+        bestScore = score
+      }
+    }
+  }
+  return best
 }
 
 function readImage(file: File): Promise<string> {
@@ -39,18 +129,50 @@ function readImage(file: File): Promise<string> {
   })
 }
 
-export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, history, endHistoryBatch, lastMaterial, rememberMaterial, gallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize, choosePdf }: Props) {
+function fillsCanvas(image: SlideImage) {
+  const tolerance = 1e-6
+  return image.w > 0 && image.h > 0 &&
+    Math.abs(2 * image.x + image.w - slideWidth) < tolerance &&
+    Math.abs(2 * image.y + image.h - slideHeight) < tolerance &&
+    image.w <= slideWidth + tolerance && image.h <= slideHeight + tolerance &&
+    (Math.abs(image.w - slideWidth) < tolerance || Math.abs(image.h - slideHeight) < tolerance)
+}
+
+export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, history, endHistoryBatch, lastMaterial, rememberMaterial, lastTextStyle, rememberTextStyle, gallery: savedGallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize, choosePdf }: Props) {
   const { page, legacy: kind } = canvas
+  const gallery = galleryWithBuiltIns(savedGallery)
+  const [, refreshFontLayout] = useState(0)
+  useEffect(() => {
+    const refresh = () => refreshFontLayout(value => value + 1)
+    document.fonts.addEventListener('loadingdone', refresh)
+    return () => document.fonts.removeEventListener('loadingdone', refresh)
+  }, [])
   const [creationMode, setCreationMode] = useState<'text' | 'annotation'>()
   const markMode = creationMode === 'annotation'
   const textMode = creationMode === 'text'
   const [inspector, setInspector] = useState<'image' | 'text' | 'annotation' | 'gallery' | 'project'>()
   const galleryOpen = inspector === 'gallery'
   const [anchor, setAnchor] = useState<CanvasAnchor>()
+  const [annotationShape, setAnnotationShape] = useState<AnnotationAreaKind | 'point'>('point')
+  const [areaStyle, setAreaStyle] = useState(defaultAreaStyle)
+  const [annotationLineColor, setAnnotationLineColor] = useState(defaultAnnotationLine)
+  const [annotationDashed, setAnnotationDashed] = useState(false)
+  const [pendingArea, setPendingArea] = useState<AnnotationArea>()
+  const [regionDraft, setRegionDraft] = useState<RegionDraft>()
+  const [regionCursor, setRegionCursor] = useState<CanvasAnchor>()
+  const rectanglePointer = useRef<number | null>(null)
+  function clearRegion() {
+    rectanglePointer.current = null
+    setRegionDraft(undefined)
+    setRegionCursor(undefined)
+  }
+  useEffect(() => {
+    if (!markMode) clearRegion()
+  }, [markMode])
   const materialInput = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     if (!anchor) return
-    materialInput.current?.focus()
+    materialInput.current?.focus({ preventScroll: true })
     materialInput.current?.select()
   }, [anchor])
   const [input, setInput] = useState('')
@@ -60,17 +182,43 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   function select(id: string) { setSelected(id); setBoundSelection(undefined) }
   const boundImage = boundSelection && page.images.find(item => item.id === boundSelection.imageId)
   const boundPoint = boundSelection && boundImage?.devices[boundSelection.index]
-  const boundDrag = useRef<{ image: SlideImage; index: number; x: number; y: number }>(null)
+  const boundDrag = useRef<{ image: SlideImage; index: number; x: number; y: number; resize?: boolean }>(null)
   const selectedItem = page.items?.find(item => item.id === selected)
+  const pendingTextCaret = useRef<{ field: HTMLTextAreaElement; position: number }>(null)
+  useLayoutEffect(() => {
+    const caret = pendingTextCaret.current
+    if (!caret) return
+    pendingTextCaret.current = null
+    caret.field.setSelectionRange(caret.position, caret.position)
+  }, [selectedItem])
   const selectedGraphic = selectedItem && ('type' in selectedItem || 'material' in selectedItem) ? selectedItem : undefined
   const annotations = (page.items ?? []).filter((item): item is Extract<CanvasItem, { text: string }> => 'text' in item && Boolean(item.anchor))
   const query = reuse ? reuse.texts?.[language] || reuse.text : input
   const matching = terms.filter(term => term.search.toLowerCase().includes(query.trim().toLowerCase()))
+  const confirmation = reuse ?? matching[0]
   const draftPoint = anchor && resolveAnchor(anchor, page.images)
-  const draftName = reuse ? query : query.trim() ? matching[0]?.texts[language] || matching[0]?.text || query.trim() : '选择或输入材料'
-  const draftBox = draftPoint && labelPosition(draftPoint, draftName)
+  const draftName = confirmation ? confirmation.texts?.[language] || confirmation.text : query.trim() || '选择或输入材料'
+  const trimImage = page.images.find(item => item.id === page.trimToImageId && fillsCanvas(item))
+  const annotationBounds = trimImage ?? { x: 0, y: 0, w: slideWidth, h: slideHeight }
+  const occupiedLabels = annotations.map(item => ({ x: item.x, y: item.y, ...canvasLabelBox(canvasText(item, language), item.font) }))
+  function draftLabelPosition(point: CanvasAnchor, name: string) {
+    const bounds = pendingArea && areaBounds(pendingArea.points.map(vertex => resolveAnchor(vertex, page.images)))
+    return labelPosition(point, name, bounds ? [...occupiedLabels, bounds] : occupiedLabels, annotationBounds, bounds)
+  }
+  const draftBox = draftPoint && draftLabelPosition(draftPoint, draftName)
+  const draftLeader = draftPoint && draftBox && annotationLeader(draftPoint, draftBox, pendingArea, page.images)
+  const annotationList = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    const list = annotationList.current
+    const row = list?.querySelector('[aria-pressed="true"]')
+    if (!list || !row) return
+    const viewport = list.getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    if (item.bottom > viewport.bottom) list.scrollTop += item.bottom - viewport.bottom
+    else if (item.top < viewport.top) list.scrollTop += item.top - viewport.top
+  }, [selected, inspector])
   const [objectPreview, setObjectPreview] = useState<CanvasItem>()
-  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; fontHandle?: { w: number; h: number } }>(null)
+  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; moveArea?: boolean; resizeGraphic?: boolean; widthHandle?: { side: 'left' | 'right'; width: number }; fontHandle?: { w: number; h: number } }>(null)
   const addObject = (x: number, y: number, content: Omit<Extract<CanvasItem, { text: string }>, 'id' | 'x' | 'y'> | Omit<Device, 'x' | 'y'> | { material: GalleryImage }) => {
     const item = { id: crypto.randomUUID(), x, y, ...content }
     updatePage({ ...page, items: [...(page.items ?? []), item] }, 'type' in item ? '放置' + item.type : 'material' in item ? '放置材料图' : item.anchor ? '添加材料标注' : '插入文字')
@@ -79,7 +227,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   function insertTextAt(point: { x: number; y: number }) {
     setInspector('text')
     addObject(Math.min(slideWidth - .15, point.x), Math.min(slideHeight - .15, point.y),
-      { text: '新文字', font: 24, color: '#202731' })
+      { text: '新文字', ...(lastTextStyle ?? defaultTextStyle) })
   }
   function toggleCreation(mode: 'text' | 'annotation') {
     const next = creationMode === mode ? undefined : mode
@@ -87,8 +235,10 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     setInspector(next)
     setTool(undefined); setMaterialId(''); setAnchor(undefined); select('')
   }
-  function startLabel(point: CanvasAnchor) {
+  function startLabel(point: CanvasAnchor, area?: AnnotationArea) {
+    setPendingArea(area)
     setInspector('annotation')
+    select('')
     setAnchor(point)
     setInput('')
     setReuse(lastMaterial ?? annotations.at(-1))
@@ -96,14 +246,25 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   function placeLabel(term?: MaterialSelection) {
     const text = term?.text ?? query.trim()
     if (!anchor || !text) return
-    const { x, y } = labelPosition(resolveAnchor(anchor, page.images), term?.texts?.[language] || text)
+    const { x, y } = draftLabelPosition(resolveAnchor(anchor, page.images), term?.texts?.[language] || text)
     rememberMaterial({ text, texts: term?.texts })
-    addObject(x, y, { text, font: 16, color: '#202731', anchor, texts: term?.texts })
+    addObject(x, y, { text, font: 16, color: '#202731', anchor, area: pendingArea, dashed: annotationDashed, lineColor: annotationLineColor, texts: term?.texts })
     setAnchor(undefined)
+    setCreationMode(undefined)
+    svg.current?.focus({ preventScroll: true })
   }
   const putObject = (next: CanvasItem, label: string, batch?: string) =>
     updatePage({ ...page, items: page.items?.map(item => item.id === next.id ? next : item) }, label, batch && next.id + '-' + batch)
+  function changeTextStyle(item: Extract<CanvasItem, { text: string }>, patch: Partial<TextStyle>, label: string, batch?: string) {
+    const next = { ...item, ...patch }
+    putObject(next, label, batch)
+    if (!item.anchor) {
+      const { font, fontFamily, bold, color, weight, lineHeight, letterSpacing } = next
+      rememberTextStyle({ font, fontFamily, bold, color, weight, lineHeight, letterSpacing })
+    }
+  }
   const image = page.images.find(image => image.id === selected)
+  const canvasClip = trimImage && `inset(${trimImage.y / slideHeight * 100}% ${trimImage.x / slideWidth * 100}% ${trimImage.y / slideHeight * 100}% ${trimImage.x / slideWidth * 100}%)`
   const [tool, setTool] = useState<DeviceType>()
   const toolSize = tool ? deviceSizes[tool] ?? defaultDeviceSize : undefined
   const [materialId, setMaterialId] = useState('')
@@ -128,7 +289,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     function cancelCreationOutside(event: globalThis.PointerEvent) {
       const target = event.target
       if (event.button !== 0 || !(target instanceof Element) || svg.current?.contains(target)) return
-      if (target.closest('button, input, textarea, select, label, a[href], [contenteditable], [role="dialog"], [role="menu"]')) return
+      if (target.closest('button, input, textarea, select, label, a[href], [contenteditable], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setCreationMode(undefined)
       setInspector(undefined)
       setAnchor(undefined)
@@ -140,7 +301,9 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   const latest = useRef(page)
   latest.current = page
   const put = (next: SlideImage, label: string, batch?: string) =>
-    updatePage({ ...page, images: page.images.map(item => item.id === next.id ? next : item) }, label, batch && next.id + '-' + batch)
+    updatePage({ ...page, images: page.images.map(item => item.id === next.id ? next : item),
+      trimToImageId: page.trimToImageId === next.id && !fillsCanvas(next) ? undefined : page.trimToImageId,
+    }, label, batch && next.id + '-' + batch)
   function fitImageToCanvas(image: SlideImage) {
     const ratio = image.w / image.h
     const w = Math.min(slideWidth, slideHeight * ratio)
@@ -151,6 +314,58 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     put({ ...image, x, y, w, h }, '铺满画布')
   }
   const coordinate = (x: number, y: number) => new DOMPoint(x, y).matrixTransform(svg.current!.getScreenCTM()!.inverse())
+  function constrainRegionPoint(point: CanvasAnchor, image?: SlideImage) {
+    const { x, y, w, h } = image ?? annotationBounds
+    return { x: Math.max(x, Math.min(x + w, point.x)), y: Math.max(y, Math.min(y + h, point.y)) }
+  }
+  function acceptRegion(kind: AnnotationAreaKind, points: CanvasAnchor[], image?: SlideImage) {
+    const bounds = areaBounds(points)
+    if (bounds.w < .035 || bounds.h < .035) return
+    const normalize = (point: CanvasAnchor) => image
+      ? { imageId: image.id, x: (point.x - image.x) / image.w, y: (point.y - image.y) / image.h }
+      : point
+    clearRegion()
+    startLabel(normalize({ x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }),
+      { kind, points: points.map(normalize), ...areaStyle })
+  }
+  function closePolygon() {
+    if (regionDraft && regionDraft.points.length >= 3) acceptRegion('polygon', regionDraft.points, regionDraft.image)
+  }
+  function beginRegion(event: PointerEvent<SVGElement>, point: CanvasAnchor, image?: SlideImage) {
+    const source = regionDraft ? regionDraft.image : image
+    const next = constrainRegionPoint(point, source)
+    svg.current?.focus({ preventScroll: true })
+    if (anchor) setAnchor(undefined)
+    if (!regionDraft) select('')
+    if (annotationShape === 'polygon') {
+      const points = regionDraft?.points ?? []
+      if (points.length) {
+        const first = points[0]
+        const closeRadius = 10 / (svg.current?.getScreenCTM()?.a || 1)
+        if (points.length >= 3 && Math.hypot(next.x - first.x, next.y - first.y) <= closeRadius) {
+          event.preventDefault()
+          closePolygon()
+          return
+        }
+        const previous = points[points.length - 1]
+        if (Math.hypot(next.x - previous.x, next.y - previous.y) < .02) return
+      }
+      setRegionDraft({ points: [...points, next], image: source })
+      setRegionCursor(next)
+      return
+    }
+    rectanglePointer.current = event.pointerId
+    svg.current?.setPointerCapture(event.pointerId)
+    setRegionDraft({ points: [next], image })
+    setRegionCursor(next)
+  }
+  function startGraphicResize(event: PointerEvent<SVGRectElement>) {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    svg.current?.focus({ preventScroll: true })
+    svg.current?.setPointerCapture(event.pointerId)
+    return coordinate(event.clientX, event.clientY)
+  }
   function dragEndpoint(event: PointerEvent<SVGCircleElement>, item: CanvasItem, moveAnchor: boolean) {
     if (event.button !== 0) return
     event.stopPropagation()
@@ -224,13 +439,40 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     addObject(x, y, { material })
   }
 
+  function rememberPointSize(point: Device) {
+    saveDeviceSize(point.type, { w: point.w ?? defaultDeviceSize.w, h: point.h ?? defaultDeviceSize.h })
+  }
+
+  function commitGraphicSize(item: CanvasItem, label: string, batch?: string) {
+    putObject(item, label, batch)
+    if ('type' in item) rememberPointSize(item)
+    if ('material' in item) {
+      const source = gallery.find(entry => entry.id === item.material.id)
+      if (source) saveGalleryImage({ ...source, w: item.material.w, h: item.material.h })
+    }
+  }
+
   function updateBoundPoint(point: Device | undefined, label: string) {
     if (!boundSelection || !boundPoint || !boundImage) return
     const index = boundSelection.index
     const devices = point ? boundImage.devices.map((item, position) => position === index ? point : item) :
       boundImage.devices.filter((_, position) => position !== index)
     put({ ...boundImage, devices }, label)
-    if (!point) setBoundSelection(undefined)
+    if (point) rememberPointSize(point)
+    else setBoundSelection(undefined)
+  }
+
+  function deleteControl(origin: CanvasAnchor, x: number, y: number, label: string, onActivate: (keyboard: boolean) => void) {
+    const bounds = annotationBounds
+    return <CanvasDeleteButton
+      x={Math.max(bounds.x - origin.x, Math.min(x, bounds.x + bounds.w - origin.x - .34))}
+      y={Math.max(bounds.y - origin.y, Math.min(y, bounds.y + bounds.h - origin.y - .34))}
+      label={label} onActivate={onActivate}/>
+  }
+
+  function activateGraphicDeletion(keyboard: boolean) {
+    removeSelectedGraphic()
+    if (keyboard) svg.current?.focus({ preventScroll: true })
   }
 
   function removeSelectedGraphic() {
@@ -242,43 +484,123 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     }
   }
 
-  function removeText(id: string) {
-    updatePage({ ...page, items: page.items?.filter(item => item.id !== id) }, '删除文字')
+  function removeText(id: string, focusCanvas = false) {
+    updatePage({ ...page, items: page.items?.filter(item => item.id !== id) }, selectedItem && 'text' in selectedItem && selectedItem.anchor ? '删除标注' : '删除文字')
     select('')
-    svg.current?.focus()
+    if (focusCanvas) svg.current?.focus({ preventScroll: true })
   }
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || (event.target as Element).closest('[role=combobox], [role=listbox]')) return
+    if (event.key === 'Enter' && event.target === svg.current && markMode && regionDraft && annotationShape === 'polygon') {
+      event.preventDefault()
+      closePolygon()
+      return
+    }
     if (event.key === 'Escape') { setTool(undefined); setMaterialId(''); setCreationMode(undefined); setInspector(undefined); setAnchor(undefined); select('') }
     if (event.key !== 'Delete' || (event.target as HTMLElement).closest('input,textarea')) return
     if (boundPoint || selectedGraphic) removeSelectedGraphic()
     else if (selectedItem) updatePage({ ...page, items: page.items?.filter(item => item.id !== selectedItem.id) }, '删除对象')
   }
-  const textProperties = selectedItem && 'text' in selectedItem && <>
-    <Textarea aria-label="编辑画布文字" value={canvasText(selectedItem, language)}
-      onChange={event => putObject({ ...selectedItem, text: event.target.value, texts: undefined }, '编辑文字', 'text')}/>
-    <label>字号 <input aria-label="字号" type="number" min="8" max="96" value={objectPreview?.id === selectedItem.id && 'text' in objectPreview ? objectPreview.font : selectedItem.font}
-      onChange={event => { const font = event.target.valueAsNumber; if (font >= 8 && font <= 96) putObject({ ...selectedItem, font }, '调整字号', 'font') }}/></label>
-    <input aria-label="文字颜色" type="color" value={selectedItem.color}
-      onChange={event => putObject({ ...selectedItem, color: event.target.value }, '调整文字颜色', 'color')}/>
-    {selectedItem.anchor ? <IconButton danger label="删除选中对象" icon={TrashIcon}
-      onClick={() => removeText(selectedItem.id)}/> : <>
-      <label>字体类型
-        <select value={selectedItem.fontFamily ?? ''} onChange={event => {
-          const fontFamily = canvasFonts.find(font => font.name === event.currentTarget.value)?.name
-          putObject({ ...selectedItem, fontFamily }, '调整字体类型')
-        }}>
-          <option value="">默认字体</option>
-          {canvasFonts.map(font => <option key={font.name} value={font.name}>{font.label}</option>)}
-        </select>
-      </label>
-      <label>字体粗细
-        <select value={selectedItem.bold ? 'bold' : 'normal'}
-          onChange={event => putObject({ ...selectedItem, bold: event.currentTarget.value === 'bold' }, '调整字体粗细')}>
-          <option value="normal">常规</option><option value="bold">粗体</option>
-        </select>
-      </label>
-    </>}
+  const textSizeAndColor = selectedItem && 'text' in selectedItem && <>
+    <label className="text-style-field"><span>字号</span><Input className="text-size-input" aria-label="字号" type="number" min="8" max="96" value={objectPreview?.id === selectedItem.id && 'text' in objectPreview ? objectPreview.font : selectedItem.font}
+      onChange={event => { const font = event.target.valueAsNumber; if (font >= 8 && font <= 96) changeTextStyle(selectedItem, { font }, '调整字号', 'font') }}/></label>
+    <label className="text-style-field"><span>颜色</span><input className="text-color-input" aria-label="文字颜色" type="color" value={selectedItem.color}
+      onChange={event => changeTextStyle(selectedItem, { color: event.target.value }, '调整文字颜色', 'color')}/></label>
   </>
+  const textProperties = selectedItem && 'text' in selectedItem && <div className={selectedItem.anchor ? 'annotation-text-properties' : 'text-properties'}>
+    <label className="text-style-field" htmlFor="canvas-text-content">
+      <span>文字内容</span>
+      <Textarea id="canvas-text-content" aria-label="编辑画布文字" value={canvasText(selectedItem, language).replaceAll(softTextBreak, '\n')}
+      onChange={event => {
+        const edit = selectedItem.list ? editListText(selectedItem.text, event.currentTarget.value, selectedItem.listEnd)
+          : { text: event.currentTarget.value }
+        putObject({ ...selectedItem, ...edit, texts: undefined }, '编辑文字', 'text')
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing || !selectedItem.list) return
+        const field = event.currentTarget
+        const { selectionStart: start, selectionEnd: end } = field
+        if (start >= (selectedItem.listEnd ?? Infinity)) return
+        const text = selectedItem.text
+        const lineStart = text.slice(0, start).lastIndexOf('\n') + 1
+        const nextBreak = text.indexOf('\n', start)
+        const lineEnd = nextBreak < 0 ? text.length : nextBreak
+        if (event.shiftKey) {
+          event.preventDefault()
+          const listEnd = selectedItem.listEnd === undefined ? undefined : Math.max(start + 1, selectedItem.listEnd + 1 + start - end)
+          pendingTextCaret.current = { field, position: start + 1 }
+          putObject({ ...selectedItem, text: text.slice(0, start) + softTextBreak + text.slice(end), listEnd }, '列表项内换行')
+        } else if (start === end && !text.slice(lineStart, lineEnd).trim()) {
+          event.preventDefault()
+          putObject({ ...selectedItem, listEnd: lineStart }, '结束列表')
+        }
+      }}/>
+    </label>
+    {selectedItem.anchor ? <>
+      <div className="text-format-row annotation-format-row">
+        {textSizeAndColor}
+      </div>
+    </> : <>
+      <div className="text-typography" role="group" aria-label="字体与颜色">
+        <div className="text-style-field">
+          <label htmlFor="canvas-font-family">字体类型</label>
+          <Select value={selectedItem.fontFamily ?? 'default'} onValueChange={value => {
+            const fontFamily = canvasFonts.find(font => font.name === value)?.name
+            const current = textWeight(selectedItem)
+            const weight = fontWeights(fontFamily).some(option => option.value === current) ? current : 400
+            changeTextStyle(selectedItem, { fontFamily, weight, bold: undefined }, '调整字体类型')
+          }}>
+            <SelectTrigger id="canvas-font-family" className="w-full"><SelectValue/></SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value="default">默认字体</SelectItem>
+              {canvasFonts.map(font => <SelectItem key={font.name} value={font.name}>{font.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="text-style-field">
+          <label htmlFor="canvas-font-weight">字体粗细</label>
+          <Select value={String(textWeight(selectedItem))}
+            onValueChange={value => {
+              const weight = fontWeights(selectedItem.fontFamily).find(option => String(option.value) === value)?.value
+              if (weight !== undefined) changeTextStyle(selectedItem, { weight, bold: undefined }, '调整字体粗细')
+            }}>
+            <SelectTrigger id="canvas-font-weight" className="w-full"><SelectValue/></SelectTrigger>
+            <SelectContent position="popper">
+              {fontWeights(selectedItem.fontFamily).map(({ value, label }) =>
+                <SelectItem key={value} value={String(value)}>
+                  <span style={{ fontFamily: textFontFamily(selectedItem), fontWeight: value }}>{label}</span>
+                </SelectItem>)}
+              {!fontWeights(selectedItem.fontFamily).some(option => option.value === textWeight(selectedItem)) &&
+                <SelectItem value={String(textWeight(selectedItem))}>粗体（旧项目）</SelectItem>}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="text-format-row">
+          {textSizeAndColor}
+        </div>
+        <div className="text-format-row text-spacing-row">
+          <DimensionField label="行高（倍）" min={.8} max={3} precision={1} value={selectedItem.lineHeight ?? defaultTextLineHeight}
+            onCommit={lineHeight => changeTextStyle(selectedItem, { lineHeight }, '调整行高', 'line-height')}/>
+          <DimensionField label="字间距（pt）" min={-2} max={20} precision={1} value={selectedItem.letterSpacing ?? 0}
+            onCommit={letterSpacing => changeTextStyle(selectedItem, { letterSpacing }, '调整字间距', 'letter-spacing')}/>
+        </div>
+      </div>
+      <div className="text-style-field text-list-section">
+        <span id="canvas-list-style">列表</span>
+        <div className="text-list-controls" role="group" aria-labelledby="canvas-list-style">
+          {([[undefined, '普通'], ['unordered', '无序'], ['ordered', '有序']] as const).map(([list, label]) =>
+            <Button key={label} size="1" aria-label={list ? label + '列表' : '普通文字'}
+              aria-pressed={selectedItem.list === list}
+              onClick={() => putObject({ ...selectedItem, list, listEnd: list ? selectedItem.listEnd : undefined,
+                text: list ? selectedItem.text : selectedItem.text.replaceAll(softTextBreak, '\n') }, '调整列表样式')}>
+              {label}
+            </Button>)}
+        </div>
+        {selectedItem.list && <p className="text-list-hint"><kbd>Enter</kbd> 新增一项，空白项时结束<br/>
+          <kbd>Shift + Enter</kbd> 项内换行</p>}
+      </div>
+    </>}
+  </div>
   return <div className="front-editor" onBlurCapture={endHistoryBatch} onKeyDown={keyboard} onDragOver={event => {
     if (event.dataTransfer.types.includes('Files')) {
       event.preventDefault(); event.stopPropagation()
@@ -331,16 +653,14 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         {inspector === 'image' && image && <IconButton size="1" danger label="移除选中图片" icon={TrashIcon} onClick={() => {
             if (anchor?.imageId === image.id) setAnchor(undefined)
             updatePage({ ...page, images: page.images.filter(item => item.id !== image.id),
-              items: page.items?.map(item => 'text' in item && item.anchor?.imageId === image.id ?
-                { ...item, anchor: resolveAnchor(item.anchor, page.images) } : item) }, '移除图片')
+              trimToImageId: page.trimToImageId === image.id ? undefined : page.trimToImageId,
+              items: page.items?.map(item => 'text' in item && item.anchor ?
+                { ...item, anchor: item.anchor.imageId === image.id ? resolveAnchor(item.anchor, page.images) : item.anchor,
+                  area: item.area && { ...item.area, points: item.area.points.map(point =>
+                    point.imageId === image.id ? resolveAnchor(point, page.images) : point) } } : item) }, '移除图片')
           }}/>}
       </div>
       {galleryOpen && <section className="panel-section">
-        <div className="gallery-heading">
-          <h2>材料图库</h2>
-          <IconButton danger showLabel label="删除图形" icon={TrashIcon} disabled={!selectedGraphic && !boundPoint}
-            onClick={removeSelectedGraphic}/>
-        </div>
         <Button disabled={uploadingMaterial} onClick={() => galleryInput.current?.click()}>上传材料图</Button>
         <input ref={galleryInput} hidden type="file" aria-label="选择材料图" accept="image/png,image/jpeg,image/webp"
           onChange={event => {
@@ -358,11 +678,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               onClick={() => { select(''); setTool(undefined); setMaterialId(material.id === materialId ? '' : material.id) }}>
               <img className="gallery-image" src={material.data} alt=""/><span>{material.name}</span>
             </Button>
-            <IconButton danger className="remove-gallery-image" size="1" icon={Cross2Icon}
+            {!isBuiltInMaterial(material.id) && <IconButton danger className="remove-gallery-image" size="1" icon={Cross2Icon}
               label={'从图库删除 ' + material.name} onClick={() => {
                 if (materialId === material.id) setMaterialId('')
                 removeGalleryImage(material.id)
-              }}/>
+              }}/>}
           </div>)}
         </div>
         {!selectedGraphic && !boundPoint && tool && toolSize && <SymbolDimensions key={tool} label="图库点位尺寸" point={toolSize}
@@ -380,40 +700,113 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         {selectedGraphic && <>
         {'material' in selectedGraphic && <div className="front-fields material-dimensions" role="group" aria-label="选中材料尺寸" key={selectedGraphic.id}>
           <DimensionField label="材料图宽" value={selectedGraphic.material.w} min={.001} max={slideWidth}
-            onCommit={w => putObject({ ...selectedGraphic, x: Math.min(selectedGraphic.x, slideWidth - w),
+            onCommit={w => commitGraphicSize({ ...selectedGraphic, x: Math.min(selectedGraphic.x, slideWidth - w),
               material: { ...selectedGraphic.material, w } }, '调整材料图宽', 'material-width')}/>
           <DimensionField label="材料图高" value={selectedGraphic.material.h} min={.001} max={slideHeight}
-            onCommit={h => putObject({ ...selectedGraphic, y: Math.min(selectedGraphic.y, slideHeight - h),
+            onCommit={h => commitGraphicSize({ ...selectedGraphic, y: Math.min(selectedGraphic.y, slideHeight - h),
               material: { ...selectedGraphic.material, h } }, '调整材料图高', 'material-height')}/>
         </div>}
         {'type' in selectedGraphic && <SymbolDimensions label="选中点位尺寸" key={selectedGraphic.id} point={selectedGraphic}
-          update={size => putObject({ ...selectedGraphic, ...size }, '调整点位尺寸')}/>}
+          update={size => commitGraphicSize({ ...selectedGraphic, ...size }, '调整点位尺寸')}/>}
         </>}
         <p>{tool || activeMaterial ? '点击画布放置，按 Esc 结束。' : '选择图形或材料图，再点击画布放置。'}</p>
       </section>}
       {inspector === 'annotation' && <section className="panel-section annotation-panel">
-        <h2>材料标注 <span className="annotation-count">{annotations.length}</span></h2>
+        <h2>材料标注</h2>
+        <div className="annotation-shape-options" role="group" aria-label="标注形状">
+          {annotationShapes.map(([kind, label]) => <Button size="1" key={kind}
+            aria-pressed={markMode && annotationShape === kind}
+            onClick={() => {
+              clearRegion()
+              setAnnotationShape(kind)
+              setCreationMode('annotation')
+              setAnchor(undefined)
+              select('')
+            }}>{label}</Button>)}
+        </div>
         <LabelLanguageSelect value={language} onChange={changeLanguage}/>
-        {anchor ? <form className="material-picker" onSubmit={event => { event.preventDefault(); placeLabel(reuse ?? matching[0]) }}>
+        {markMode && annotationShape === 'polygon' && regionDraft && <Button size="1"
+          disabled={regionDraft.points.length < 3} onClick={closePolygon}>闭合区域</Button>}
+        {anchor ? <form className="material-picker" onSubmit={event => { event.preventDefault(); placeLabel(confirmation) }}>
           <Input ref={materialInput} aria-label="搜索画布材料" value={query} placeholder="搜索或输入材料名称"
-            onChange={event => { setReuse(undefined); setInput(event.target.value) }}/>
-          {matching.slice(0, 4).map(term => <Button type="button" key={term.text}
+            onChange={event => { setReuse(undefined); setInput(event.target.value) }}
+            onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault() }}/>
+          {!reuse && matching.slice(0, 4).map(term => <Button type="button" key={term.text}
             onClick={() => placeLabel(term)}>{term.texts[language] || term.text}</Button>)}
           <div className="front-tools">
-            {!reuse && query.trim() && <Button type="button" onClick={() => placeLabel()}>使用输入文字</Button>}
-            <IconButton label="取消" icon={Cross2Icon} onClick={() => setAnchor(undefined)}/>
+            <Button type="submit" className="primary" disabled={!query.trim()}>确认标注</Button>
+            {!reuse && confirmation && query.trim() !== draftName && <Button type="button" onClick={() => placeLabel()}>使用输入文字</Button>}
+            <IconButton label="取消本次标注" icon={Cross2Icon} onClick={() => { setAnchor(undefined); svg.current?.focus() }}/>
           </div>
-        </form> : !annotations.length && <p>单击图片上的部件，选择或输入材料。</p>}
-        {annotations.length > 0 && <ul className="annotation-list" aria-label="当前画布标注">
+          <p>按 Enter 确认，完成后可直接拖动标签。</p>
+        </form> : markMode && <p>{annotationShape === 'point' ? '点击画布上的部件开始标注。'
+          : annotationShape === 'polygon' ? '依次点击顶点。至少三点后，点击起点或按 Enter 闭合。' : '在画布上拖出要标注的区域。'}</p>}
+        {selectedItem && 'text' in selectedItem && selectedItem.anchor && !anchor && textProperties}
+        {(markMode || (selectedItem && 'text' in selectedItem && selectedItem.anchor)) && (() => {
+          const existing = !anchor && selectedItem && 'text' in selectedItem && selectedItem.anchor ? selectedItem : undefined
+          const region = anchor ? pendingArea : existing ? existing.area
+            : annotationShape === 'point' ? undefined : { kind: annotationShape, points: [], ...areaStyle }
+          const changeAreaStyle = (patch: Partial<typeof defaultAreaStyle>) => {
+            setAreaStyle(previous => ({ ...previous, ...patch }))
+            if (anchor && pendingArea) setPendingArea({ ...pendingArea, ...patch })
+            else if (existing?.area) {
+              const control = patch.transparency !== undefined ? '填充透明度' : patch.glowStrength !== undefined ? '发光程度' : undefined
+              putObject({ ...existing, area: { ...existing.area, ...patch } },
+                control ? '调整' + control : '调整区域样式', control)
+            }
+          }
+          return <div className="annotation-area-options">
+            <div className="annotation-line-row">
+              <div className="annotation-line-style" role="group" aria-label="线型">
+                {([false, true] as const).map(dashed => <Button key={String(dashed)} size="1"
+                  aria-pressed={(existing ? Boolean(existing.dashed) : annotationDashed) === dashed}
+                  onClick={() => {
+                    setAnnotationDashed(dashed)
+                    if (existing) putObject({ ...existing, dashed }, '调整标注线型')
+                  }}>{dashed ? '虚线' : '实线'}</Button>)}
+              </div>
+              <label>线条颜色 <input type="color" value={existing ? existing.lineColor ?? defaultAnnotationLine : annotationLineColor}
+              onChange={event => {
+                const lineColor = event.currentTarget.value
+                setAnnotationLineColor(lineColor)
+                if (existing) putObject({ ...existing, lineColor }, '调整标注线色', 'annotation-color')
+              }}/></label>
+            </div>
+            {region && <div className="annotation-region-style" role="group" aria-label="区域样式">
+              <label>区域颜色 <input aria-label="填充颜色" type="color" value={region.color}
+                onChange={event => changeAreaStyle({ color: event.currentTarget.value })}/></label>
+              <label><input type="checkbox" checked={areaIsFilled(region)}
+                onChange={event => changeAreaStyle({ filled: event.currentTarget.checked })}/> 填充闭合区域</label>
+              {areaIsFilled(region) && <div className="annotation-transparency">
+                <label htmlFor="annotation-transparency">填充透明度</label>
+                <span aria-hidden="true">{areaTransparency(region)}%</span>
+                <input id="annotation-transparency" type="range" min="0" max="100" step="1"
+                  value={areaTransparency(region)} aria-valuetext={areaTransparency(region) + '%'}
+                  onChange={event => changeAreaStyle({ transparency: event.currentTarget.valueAsNumber })}/>
+              </div>}
+              <label><input type="checkbox" checked={region.glow}
+                onChange={event => changeAreaStyle({ glow: event.currentTarget.checked })}/> 阴影发散</label>
+              {region.glow && <div className="annotation-transparency">
+                <label htmlFor="annotation-glow-strength">发光程度</label>
+                <span aria-hidden="true">{areaGlowStrength(region)}%</span>
+                <input id="annotation-glow-strength" type="range" min="0" max="100" step="1"
+                  value={areaGlowStrength(region)} aria-valuetext={areaGlowStrength(region) + '%'}
+                  onChange={event => changeAreaStyle({ glowStrength: event.currentTarget.valueAsNumber })}/>
+              </div>}
+            </div>}
+          </div>
+        })()}
+        {annotations.length > 0 && <div className="annotation-list-section">
+          <h3>本页标注 <span className="annotation-count">{annotations.length}</span></h3>
+          <ul ref={annotationList} className="annotation-list" aria-label="当前画布标注">
           {annotations.map((item, index) => <li key={item.id}><Button variant="ghost" aria-pressed={item.id === selected}
-            onClick={() => { select(item.id); setAnchor(undefined) }}>
+            onClick={() => { select(item.id); setAnchor(undefined); setCreationMode(undefined) }}>
             <span className="annotation-index" aria-hidden="true">{index + 1}</span>{canvasText(item, language)}
           </Button></li>)}
-        </ul>}
-        {selectedItem && 'text' in selectedItem && selectedItem.anchor && !anchor && textProperties}
+          </ul>
+        </div>}
       </section>}
       {inspector === 'image' && image && <div className="image-properties panel-section" role="group" aria-label="选中图片属性">
-        <h2>图片属性</h2>
         <div className="front-fields">
           {([['x', '横坐标'], ['y', '纵坐标'], ['w', '图片宽'], ['h', '图片高']] as const).map(([field, label]) =>
             <DimensionField key={image.id + field} label={label} min={field === 'w' || field === 'h' ? .001 : 0}
@@ -433,12 +826,24 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           {kind === 'plan' && <label><input type="checkbox" checked={image.counted !== false}
             onChange={event => put({ ...image, counted: event.target.checked }, '调整点位计入清单')}/> 点位计入配置清单</label>}
         </div>
+        <label className="image-trim-control" data-disabled={!fillsCanvas(image) || undefined}>
+          <input type="checkbox" checked={trimImage?.id === image.id} disabled={!fillsCanvas(image)}
+            onChange={event => updatePage({ ...page, trimToImageId: event.currentTarget.checked ? image.id : undefined },
+              event.currentTarget.checked ? '消除空白画布' : '恢复空白画布')}/>
+          <span>消除空白画布{!fillsCanvas(image) && <small>铺满画布后可用</small>}</span>
+        </label>
         {image.grid && <div className="front-fields">
           {([['width', '展位宽度（米）'], ['depth', '展位进深（米）'], ['step', '格距（米）']] as const).map(([field, label]) =>
             <label key={field}>{label}<input type="number" min=".1" step=".1" value={image.grid![field]} onChange={event => {
               const value = event.target.valueAsNumber
               if (Number.isFinite(value) && value >= .1) put({ ...image, grid: { ...image.grid!, [field]: value } }, '调整' + label, 'grid-' + field)
             }}/></label>)}
+          <label className="grid-color-control">网格颜色
+            <input type="color" value={image.grid.color ?? defaultGridColor}
+              onChange={event => {
+                if (image.grid) put({ ...image, grid: { ...image.grid, color: event.currentTarget.value } }, '调整网格颜色', 'grid-color')
+              }}/>
+          </label>
         </div>}
       </div>}
       {inspector === 'text' && <section className="panel-section">
@@ -465,7 +870,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           </div>}
         </div>
         {fileOverCanvas && <div className="drop-feedback">松开以插入图片</div>}
-      <svg ref={svg} tabIndex={0} viewBox={`0 0 ${slideWidth} ${slideHeight}`} className="front-slide"
+      <svg ref={svg} tabIndex={0} viewBox={`0 0 ${slideWidth} ${slideHeight}`} className="front-slide" style={canvasClip ? { clipPath: canvasClip } : undefined}
         data-image-dragging={Boolean(preview && drag.current && !drag.current.resize) || undefined}
         aria-label="PPT 页面画布"
         onPointerDown={event => {
@@ -474,16 +879,33 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           const point = coordinate(event.clientX, event.clientY)
           if (point.x < 0 || point.x > slideWidth || point.y < 0 || point.y > slideHeight) return
           if (textMode) { insertTextAt(point); return }
-          if (markMode) { startLabel({ x: point.x, y: point.y }); return }
+          if (markMode) {
+            if (annotationShape === 'point') startLabel(point)
+            else beginRegion(event, point)
+            return
+          }
           if (activeMaterial) placeMaterial(point, activeMaterial)
           else if (tool) addObject(point.x, point.y, { type: tool, ...toolSize })
           else { select(''); setAnchor(undefined); if (inspector !== 'gallery') setInspector(undefined) }
         }}
         onPointerMove={event => {
+          if (regionDraft) {
+            setRegionCursor(constrainRegionPoint(coordinate(event.clientX, event.clientY), regionDraft.image))
+            return
+          }
           if (boundDrag.current) {
-            const { image, index, x, y } = boundDrag.current
+            const { image, index, x, y, resize } = boundDrag.current
             const position = coordinate(event.clientX, event.clientY)
             const point = image.devices[index]
+            if (resize) {
+              const originalSize = { w: point.w ?? defaultDeviceSize.w, h: point.h ?? defaultDeviceSize.h }
+              const size = resizeGraphic(originalSize, { x: position.x - x, y: position.y - y },
+                { x: image.x + point.x * image.w, y: image.y + point.y * image.h }, annotationBounds, true)
+              setPreview(size.w === originalSize.w ? undefined : { ...image,
+                devices: image.devices.map((item, at) => at === index ? { ...point, ...size } : item),
+              })
+              return
+            }
             const clamp = (value: number) => Math.min(1, Math.max(0, value))
             const devices = image.devices.map((item, at) => at === index ? { ...point,
               x: clamp(point.x + (position.x - x) / image.w),
@@ -493,13 +915,49 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             return
           }
           if (objectDrag.current) {
-            const { item, x, y, moveAnchor, fontHandle } = objectDrag.current
+            const { item, x, y, moveAnchor, moveArea, resizeGraphic: resizingGraphic, fontHandle, widthHandle } = objectDrag.current
             const point = coordinate(event.clientX, event.clientY)
+            if (resizingGraphic && !('text' in item)) {
+              const material = 'material' in item ? item.material : undefined
+              const originalSize = 'type' in item
+                ? { w: item.w ?? defaultDeviceSize.w, h: item.h ?? defaultDeviceSize.h } : item.material
+              const size = resizeGraphic(originalSize, { x: point.x - x, y: point.y - y }, item, annotationBounds, !material)
+              setObjectPreview(size.w === originalSize.w ? undefined : 'material' in item
+                ? { ...item, material: { ...item.material, ...size } } : { ...item, ...size })
+              return
+            }
+            if (widthHandle && 'text' in item) {
+              const delta = point.x - x
+              if (Math.abs(delta) < .015) { setObjectPreview(undefined); return }
+              const right = item.x + widthHandle.width
+              const left = widthHandle.side === 'left' ? Math.max(0, Math.min(right - .15, item.x + delta)) : item.x
+              const edge = widthHandle.side === 'right' ? Math.min(slideWidth, Math.max(left + .15, right + delta)) : right
+              setObjectPreview({ ...item, x: left, textWidth: edge - left })
+              return
+            }
             if (fontHandle && 'text' in item) {
               const { w, h } = fontHandle
               const delta = ((point.x - x) * w + (point.y - y) * h) / (w * w + h * h)
               const font = Math.max(8, Math.min(96, Math.round(item.font * (1 + delta))))
               setObjectPreview(font === item.font ? undefined : { ...item, font })
+              return
+            }
+            if (moveArea && 'text' in item && item.area && item.anchor) {
+              const bounds = areaBounds(item.area.points.map(vertex => resolveAnchor(vertex, page.images)))
+              const limit = (delta: number, min: number, max: number) =>
+                min <= max ? Math.max(min, Math.min(max, delta)) : 0
+              const dx = limit(point.x - x, annotationBounds.x - bounds.x,
+                annotationBounds.x + annotationBounds.w - bounds.x - bounds.w)
+              const dy = limit(point.y - y, annotationBounds.y - bounds.y,
+                annotationBounds.y + annotationBounds.h - bounds.y - bounds.h)
+              if (Math.hypot(dx, dy) < .015) { setObjectPreview(undefined); return }
+              const translate = (vertex: CanvasAnchor) => {
+                const image = vertex.imageId && page.images.find(candidate => candidate.id === vertex.imageId)
+                return image ? { ...vertex, x: vertex.x + dx / image.w, y: vertex.y + dy / image.h }
+                  : { x: vertex.x + dx, y: vertex.y + dy }
+              }
+              setObjectPreview({ ...item, anchor: translate(item.anchor),
+                area: { ...item.area, points: item.area.points.map(translate) } })
               return
             }
             if (moveAnchor && 'text' in item && item.anchor) {
@@ -513,7 +971,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               } : next })
               return
             }
-            const { w, h } = 'material' in item ? item.material : { w: .15, h: .15 }
+            const { w, h } = 'material' in item ? item.material : { w: 'text' in item ? item.textWidth ?? .15 : .15, h: .15 }
             setObjectPreview({ ...item, x: Math.max(0, Math.min(slideWidth - w, item.x + point.x - x)),
               y: Math.max(0, Math.min(slideHeight - h, item.y + point.y - y)) })
             return
@@ -542,17 +1000,31 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           setPreview({ ...image, x: Math.max(0, Math.min(slideWidth - image.w, image.x + point.x - x)),
             y: Math.max(0, Math.min(slideHeight - image.h, image.y + point.y - y)) })
         }}
-        onPointerUp={() => {
-          if (preview) put(preview, boundDrag.current ? '移动点位' : drag.current?.resize ? '缩放图片' : '移动图片')
-          else if (markMode && drag.current?.click) {
+        onPointerUp={event => {
+          if (rectanglePointer.current === event.pointerId && regionDraft && (annotationShape === 'rectangle' || annotationShape === 'rounded')) {
+            const end = constrainRegionPoint(coordinate(event.clientX, event.clientY), regionDraft.image)
+            clearRegion()
+            acceptRegion(annotationShape, [regionDraft.points[0], end], regionDraft.image)
+            return
+          }
+          if (preview) {
+            const gesture = boundDrag.current
+            put(preview, gesture ? (gesture.resize ? '缩放点位' : '移动点位') : drag.current?.resize ? '缩放图片' : '移动图片')
+            if (gesture?.resize) rememberPointSize(preview.devices[gesture.index])
+          } else if (markMode && drag.current?.click) {
             const { image, x, y } = drag.current
             startLabel({ imageId: image.id, x: (x - image.x) / image.w, y: (y - image.y) / image.h })
           }
-          if (objectPreview) putObject(objectPreview, objectDrag.current?.fontHandle ? '调整字号' : objectDrag.current?.moveAnchor ? '移动标注起点' : '移动对象')
+          if (objectPreview) {
+            const gesture = objectDrag.current
+            if (gesture?.fontHandle && 'text' in objectPreview) changeTextStyle(objectPreview, {}, '调整字号')
+            else if (gesture?.resizeGraphic) commitGraphicSize(objectPreview, '缩放材料图形')
+            else putObject(objectPreview, gesture?.widthHandle ? '调整文本框宽度' : gesture?.moveArea ? '移动标注区域' : gesture?.moveAnchor ? '移动标注起点' : '移动对象')
+          }
           drag.current = null; objectDrag.current = null; boundDrag.current = null
           setPreview(undefined); setObjectPreview(undefined)
         }}
-        onPointerCancel={() => { drag.current = null; objectDrag.current = null; boundDrag.current = null; setPreview(undefined); setObjectPreview(undefined) }}>
+        onPointerCancel={() => { clearRegion(); drag.current = null; objectDrag.current = null; boundDrag.current = null; setPreview(undefined); setObjectPreview(undefined) }}>
         <rect width={slideWidth} height={slideHeight} fill={page.background ?? '#fff'}/>
         {kind && <>
           <text x=".45" y=".66" fontSize=".34" fontWeight="bold">{canvas.name}</text>
@@ -565,6 +1037,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             event.stopPropagation()
             const point = coordinate(event.clientX, event.clientY)
             if (textMode) { insertTextAt(point); return }
+            if (markMode && annotationShape !== 'point') { beginRegion(event, point, item); return }
             select(item.id)
             if (!markMode && !tool && !activeMaterial) { setInspector('image'); setAnchor(undefined) }
             if (activeMaterial) { placeMaterial(point, activeMaterial); return }
@@ -585,11 +1058,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               const { width, depth, step } = item.grid
               return <>
                 {gridLines(width, step).map(value => <g key={value} transform={`translate(${value / width * item.w} 0)`}>
-                  <line y2={item.h} stroke="#2b6caa" strokeWidth=".015"/>
+                  <line y2={item.h} stroke={item.grid?.color ?? defaultGridColor} strokeWidth=".015"/>
                   <text y="-.07" textAnchor="middle" fontSize=".12">{Number(value.toFixed(2))} m</text>
                 </g>)}
                 {gridLines(depth, step).map(value => <g key={value} transform={`translate(0 ${value / depth * item.h})`}>
-                  <line x2={item.w} stroke="#2b6caa" strokeWidth=".015"/>
+                  <line x2={item.w} stroke={item.grid?.color ?? defaultGridColor} strokeWidth=".015"/>
                   <text x="-.05" textAnchor="end" fontSize=".12">{Number(value.toFixed(2))} m</text>
                 </g>)}
               </>
@@ -613,6 +1086,16 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               }}>
               <DeviceSymbol type={point.type} w={point.w} h={point.h}
                 selected={boundSelection?.imageId === item.id && boundSelection.index === index}/>
+              {boundSelection?.imageId === item.id && boundSelection.index === index &&
+                <GraphicResizeHandle x={(point.w ?? defaultDeviceSize.w) / 2} y={(point.h ?? defaultDeviceSize.h) / 2}
+                  label="缩放点位" onPointerDown={event => {
+                    const start = startGraphicResize(event)
+                    if (start) boundDrag.current = { image: item, index, x: start.x, y: start.y, resize: true }
+                  }}/>}
+              {boundSelection?.imageId === item.id && boundSelection.index === index &&
+                deleteControl({ x: item.x + point.x * item.w, y: item.y + point.y * item.h },
+                  (point.w ?? defaultDeviceSize.w) / 2 - .06, -(point.h ?? defaultDeviceSize.h) / 2 - .29,
+                  '删除图形', activateGraphicDeletion)}
             </g>)}
             {item.id === selected && <rect width={item.w} height={item.h} fill="none" stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
             {item.id === selected && !item.locked && !tool && !activeMaterial && <rect aria-label="缩放图片" x={item.w - .09} y={item.h - .09} width=".18" height=".18"
@@ -628,27 +1111,59 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               }}/>}
           </g>
         })}
-        <defs><marker id="canvas-arrow" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">
-          <path d="M0 0L6 3L0 6Z" fill="#cf292f"/>
-        </marker></defs>
+        {annotations.map(original => {
+          const item = objectPreview?.id === original.id && 'text' in objectPreview ? objectPreview : original
+          return item.area && <g key={item.id} aria-label="标注区域"
+            data-selected-area={selected === item.id || undefined}
+            data-dragging-area={objectDrag.current?.moveArea && objectPreview?.id === item.id || undefined}
+            onPointerDown={event => {
+              if (event.button !== 0) return
+              event.stopPropagation()
+              select(item.id)
+              setInspector('annotation')
+              setAnchor(undefined)
+              svg.current?.focus({ preventScroll: true })
+              const point = coordinate(event.clientX, event.clientY)
+              svg.current?.setPointerCapture(event.pointerId)
+              objectDrag.current = { item, x: point.x, y: point.y, moveArea: true }
+            }}>
+            <AnnotationAreaShape area={item.area} dashed={item.dashed}
+              images={preview ? page.images.map(image => image.id === preview.id ? preview : image) : page.images}
+              interactive={!markMode && !textMode && !tool && !activeMaterial}/>
+          </g>
+        })}
+        {anchor && pendingArea && <AnnotationAreaShape area={pendingArea} dashed={annotationDashed} images={page.images}/>}
+        {regionDraft && regionCursor && annotationShape !== 'point' && (annotationShape === 'polygon'
+          ? <g className="annotation-region-preview" pointerEvents="none">
+            <polyline points={[...regionDraft.points, regionCursor].map(point => `${point.x},${point.y}`).join(' ')}
+              fill="none" stroke={areaStyle.color} strokeWidth=".03" strokeDasharray=".08 .04"/>
+            {regionDraft.points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={index ? .05 : .085}
+              fill={index ? areaStyle.color : '#fff'} stroke={areaStyle.color} strokeWidth=".025"/>)}
+          </g>
+          : <AnnotationAreaShape area={{ kind: annotationShape, points: [regionDraft.points[0], regionCursor], ...areaStyle }} dashed={annotationDashed} images={[]}/>)}
         {page.items?.map(original => {
           const item = objectPreview?.id === original.id ? objectPreview : original
           const text = 'text' in item ? canvasText(item, language) : ''
-          const materialAnchor = 'text' in item && item.anchor && resolveAnchor(item.anchor,
-            page.images.map(image => image.id === preview?.id ? preview : image))
+          const currentImages = preview ? page.images.map(image => image.id === preview.id ? preview : image) : page.images
+          const materialAnchor = 'text' in item && item.anchor && resolveAnchor(item.anchor, currentImages)
           const box = 'text' in item ? canvasLabelBox(text, item.font) : undefined
-          const textLines = text.split('\n')
-          const fontFace = 'text' in item && canvasFonts.find(font => font.name === item.fontFamily)
+          const textLines = 'text' in item ? textParagraphs(text, item).flatMap(paragraph =>
+            paragraph.lines.map((line, index) => ({ line, indent: paragraph.indent, marker: index ? '' : paragraph.marker }))) : []
+          const fontFace = 'text' in item && textFontFamily(item)
+          const lineHeight = 'text' in item ? item.lineHeight ?? defaultTextLineHeight : defaultTextLineHeight
           const textHandle = selected === item.id && 'text' in item && !item.anchor ? {
-            w: Math.max(...textLines.map(line => canvasLabelBox(line, item.font).w)),
-            h: item.font / 72 * (1.2 * textLines.length + .12),
+            w: item.textWidth ?? Math.min(slideWidth - item.x, Math.max(...textLines.map(({ line, indent }) => indent + canvasLabelBox(line, item.font).w + Math.max(0, [...line].length - 1) * (item.letterSpacing ?? 0) / 72))),
+            h: item.font / 72 * (lineHeight * Math.max(0, textLines.length - 1) + defaultTextLineHeight + .12),
           } : undefined
-          const labelEnd = materialAnchor && box && {
-            x: Math.max(0, Math.min(box.w, materialAnchor.x - item.x)),
-            y: Math.max(0, Math.min(box.h, materialAnchor.y - item.y)),
-          }
+          const deleteWidth = textHandle?.w ?? (selected === item.id && materialAnchor && !anchor ? box?.w : undefined)
+          const deleteLabel = materialAnchor ? '删除标注' : '删除文字'
+          const leader = 'text' in item && materialAnchor && box &&
+            annotationLeader(materialAnchor, { ...box, x: item.x, y: item.y }, item.area, currentImages)
+          const labelEnd = leader && { x: leader.end.x - item.x, y: leader.end.y - item.y }
           return <g key={item.id} transform={`translate(${item.x} ${item.y})`} style={{ cursor: 'move' }}
-            aria-label={'text' in item ? item.text : 'material' in item ? item.material.name : item.type}
+            pointerEvents={markMode && annotationShape !== 'point' && materialAnchor ? 'none' : undefined}
+            data-selected-annotation={Boolean(materialAnchor && selected === item.id) || undefined}
+            aria-label={'text' in item ? text : 'material' in item ? item.material.name : item.type}
             onPointerDown={event => {
               if (event.button !== 0) return
               event.stopPropagation()
@@ -670,39 +1185,54 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               svg.current!.setPointerCapture(event.pointerId)
               objectDrag.current = { item, x: point.x, y: point.y }
             }}>
-            {materialAnchor && box && labelEnd && <>
-              <line x1={materialAnchor.x - item.x} y1={materialAnchor.y - item.y}
-                x2={labelEnd.x} y2={labelEnd.y}
-                stroke="#cf292f" strokeWidth=".018" markerEnd="url(#canvas-arrow)" pointerEvents="none"/>
-              <rect width={box.w} height={box.h} fill="white" stroke="#cf292f" strokeWidth=".018"/>
+            {'text' in item && leader && box && labelEnd && <>
+              <AnnotationArrow start={{ x: leader.start.x - item.x, y: leader.start.y - item.y }} end={labelEnd}
+                color={item.lineColor ?? defaultAnnotationLine} dashed={item.dashed}/>
+              <rect width={box.w} height={box.h} className="annotation-label-box" fill="white" stroke="#cf292f" strokeWidth=".018"/>
             </>}
-            {'text' in item ? <text fontSize={item.font / 72} fill={item.color} fontWeight={item.bold ? 'bold' : undefined}
-              fontFamily={fontFace ? `${fontFace.name}, ${fontFace.fallback}` : undefined}
-              stroke={item.anchor && selected === item.id ? '#bf1c13' : undefined} strokeWidth=".008">
-              {textLines.map((line, index) => <tspan key={index} x={item.anchor ? .12 : 0} y={(item.anchor ? .09 : 0) + item.font / 72 * (.85 + index * 1.2)}>{line || ' '}</tspan>)}
+            {'text' in item ? <text fontSize={item.font / 72} fill={item.color} fontWeight={textWeight(item)}
+              fontFamily={fontFace || undefined} letterSpacing={item.letterSpacing === undefined ? undefined : item.letterSpacing / 72}>
+              {textLines.map(({ line, indent, marker }, index) => {
+                const y = (item.anchor ? .09 : 0) + item.font / 72 * (.85 + index * lineHeight)
+                return marker ? <tspan key={index}>
+                  <tspan x={0} y={y}>{marker}</tspan><tspan x={indent} y={y}>{line || ' '}</tspan>
+                </tspan> : <tspan key={index} x={item.anchor ? .12 : indent} y={y}>{line || ' '}</tspan>
+              })}
             </text> : 'material' in item ? <>
               <image href={item.material.data} width={item.material.w} height={item.material.h} preserveAspectRatio="none"/>
               {selected === item.id && <rect width={item.material.w} height={item.material.h} fill="none"
                 stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
             </> : <DeviceSymbol type={item.type} w={item.w} h={item.h} selected={selected === item.id}/>}
+            {selected === item.id && !('text' in item) &&
+              <GraphicResizeHandle
+                x={'material' in item ? item.material.w : (item.w ?? defaultDeviceSize.w) / 2}
+                y={'material' in item ? item.material.h : (item.h ?? defaultDeviceSize.h) / 2}
+                label={'material' in item ? '缩放材料图' : '缩放点位'} onPointerDown={event => {
+                  const start = startGraphicResize(event)
+                  if (start) objectDrag.current = { item, x: start.x, y: start.y, resizeGraphic: true }
+                }}/>}
+            {selected === item.id && !('text' in item) && deleteControl(item,
+              'material' in item ? item.material.w - .12 : (item.w ?? defaultDeviceSize.w) / 2 - .06,
+              'material' in item ? -.29 : -(item.h ?? defaultDeviceSize.h) / 2 - .29,
+              '删除图形', activateGraphicDeletion)}
+            {deleteWidth !== undefined && deleteControl(item, deleteWidth - .12, -.29, deleteLabel,
+              keyboard => removeText(item.id, keyboard))}
             {textHandle && <>
               <rect className="text-selection-outline" x="-.04" y="-.04" width={textHandle.w + .04} height={textHandle.h + .04}/>
-              <g className="canvas-text-delete" role="button" tabIndex={0} aria-label="删除文字"
-                transform={`translate(${Math.max(-item.x, Math.min(textHandle.w - .12, slideWidth - item.x - .34))} ${Math.max(-item.y, -.29)})`}
-                onPointerDown={event => event.stopPropagation()}
-                onClick={() => removeText(item.id)}
-                onKeyDown={event => {
-                  if (event.key !== 'Enter' && event.key !== ' ') return
-                  event.preventDefault()
-                  removeText(item.id)
+              {(['left', 'right'] as const).map(side => <rect key={side}
+                className="text-width-handle" aria-label={side === 'left' ? '拖动左边调整宽度' : '拖动右边调整宽度'}
+                x={(side === 'left' ? 0 : textHandle.w) - .055} y={Math.max(0, textHandle.h / 2 - .12)}
+                width=".11" height=".24" rx=".025"
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  event.stopPropagation()
+                  svg.current?.focus()
+                  const point = coordinate(event.clientX, event.clientY)
+                  svg.current!.setPointerCapture(event.pointerId)
+                  objectDrag.current = { item, x: point.x, y: point.y, widthHandle: { side, width: textHandle.w } }
                 }}>
-                <title>删除文字</title>
-                <rect width=".34" height=".34" rx=".055"/>
-                <svg x=".065" y=".065" width=".21" height=".21" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"
-                    fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </g>
+                <title>拖动调整文本框宽度</title>
+              </rect>)}
               <rect className="font-resize-handle" aria-label="拖动调整字号"
                 x={textHandle.w - .09} y={textHandle.h - .09} width=".18" height=".18"
                 onPointerDown={event => {
@@ -716,11 +1246,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                 <title>拖动调整字号</title>
               </rect>
             </>}
-            {selected === item.id && materialAnchor && labelEnd && <>
-              <circle className="annotation-handle" aria-label="拖动标注起点" cx={materialAnchor.x - item.x}
+            {!markMode && selected === item.id && materialAnchor && labelEnd && <>
+              {'text' in item && !item.area && <circle className="annotation-handle" aria-label="拖动标注起点" cx={materialAnchor.x - item.x}
                 cy={materialAnchor.y - item.y} r=".085" onPointerDown={event => dragEndpoint(event, item, true)}>
                 <title>拖动标注起点</title>
-              </circle>
+              </circle>}
               <circle className="annotation-handle" aria-label="拖动标注终点" cx={labelEnd.x}
                 cy={labelEnd.y} r=".085" onPointerDown={event => dragEndpoint(event, item, false)}>
                 <title>拖动标注终点与文字框</title>
@@ -728,11 +1258,8 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             </>}
           </g>
         })}
-        {draftPoint && draftBox && <g className="draft-annotation" aria-label="标注预览" pointerEvents="none">
-          <line x1={draftPoint.x} y1={draftPoint.y}
-            x2={Math.max(draftBox.x, Math.min(draftBox.x + draftBox.w, draftPoint.x))}
-            y2={Math.max(draftBox.y, Math.min(draftBox.y + draftBox.h, draftPoint.y))}
-            stroke="#cf292f" strokeWidth=".018" markerEnd="url(#canvas-arrow)"/>
+        {draftLeader && draftBox && <g className="draft-annotation" aria-label="标注预览" pointerEvents="none">
+          <AnnotationArrow {...draftLeader} color={annotationLineColor} dashed={annotationDashed}/>
           <rect x={draftBox.x} y={draftBox.y} width={draftBox.w} height={draftBox.h}
             fill="#fff" stroke="#cf292f" strokeWidth=".018" strokeDasharray=".05 .03"/>
           <text x={draftBox.x + .12} y={draftBox.y + .28} fontSize={16 / 72} fill="#202731">{draftName}</text>

@@ -105,7 +105,12 @@ button:is(.ui-button, .ui-icon-button):focus-visible, .front-slide:focus-visible
 .front-fields { color:var(--muted); font-size:12px }
 .front-fields label { display:grid; gap:4px; min-width:0 }
 .front-fields input { width:10em; max-width:100% }
-.image-properties input { width:100%; min-width:0; font-variant-numeric:tabular-nums }
+.image-properties .grid-color-control input { height:30px; padding:3px; cursor:pointer }
+.image-properties input:not([type=checkbox]) { width:100%; min-width:0; font-variant-numeric:tabular-nums }
+.image-trim-control { display:flex; align-items:start; gap:7px; font-size:13px }
+.image-trim-control input { margin:3px 0 0; accent-color:var(--brand-red) }
+.image-trim-control[data-disabled], .image-trim-control small { color:var(--muted) }
+.image-trim-control small { display:block; margin-top:2px; font-size:11px }
 .front-editor input:not([data-slot="input"]), .term-form input {
   border:1px solid #ddd6d1; border-radius:6px; padding:6px; color:inherit; background:#fff;
 }
@@ -212,12 +217,12 @@ footer span[role=status] { white-space:normal; overflow-wrap:anywhere }
   border:1px solid var(--line); border-radius:6px; background:var(--surface);
 }
 .color-control input[type=color] { width:23px; height:22px; cursor:pointer }
-.annotation-panel h2 { display:flex; align-items:center; justify-content:space-between }
+.annotation-panel h2, .annotation-list-section h3 { display:flex; align-items:center; justify-content:space-between }
 .annotation-count, .annotation-index { border-radius:5px; color:#932d23; background:#faece9; font-size:11px; padding:2px 5px }
 .label-language { display:grid; gap:4px; color:var(--muted); font-size:12px }
 .label-language select { width:100%; color:var(--ink); background:#fff; border:1px solid var(--line); border-radius:6px; padding:5px }
 .annotation-workspace .label-language { margin-bottom:12px }
-.annotation-list { list-style:none; margin:0; padding:0; display:grid; gap:5px; max-height:200px; overflow:auto }
+.annotation-list { list-style:none; margin:0; padding:0; display:grid; gap:5px; max-height:clamp(112px, 26vh, 230px); overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
 .annotation-list .ui-button { width:100%; height:auto; min-height:30px; margin:0; padding:4px 6px; text-align:left; justify-content:flex-start; white-space:normal; overflow-wrap:anywhere }
 .annotation-handle { fill:#fff; stroke:#cf292f; stroke-width:.025; cursor:grab }
 .annotation-handle:hover { fill:#ffe6e8 }
@@ -254,18 +259,37 @@ button.primary:is(.ui-button, .ui-icon-button):not(:disabled):hover { background
 .canvas-list-collapsed .canvas-sidebar-footer { justify-content:center }
 .sidebar-toggle.ui-icon-button { flex:none; color:var(--brand-deep) }
 .sidebar-toggle.ui-icon-button:hover { background:#faece9 }
-.gallery-heading { display:flex; align-items:center; justify-content:space-between; gap:5px }
-.gallery-heading .ui-button { padding-inline:6px; gap:4px; font-size:12px; white-space:nowrap }
 .gallery-tile { min-width:0; position:relative }
 .gallery-tile > .ui-button { width:100%; height:100% }
 .gallery-tile .remove-gallery-image { position:absolute; top:3px; right:3px; width:21px; height:21px }
 .gallery-tile .remove-gallery-image svg { width:13px; height:13px }
+.text-properties, .annotation-text-properties { display:grid; gap:12px; min-width:0 }
+.text-style-field { display:grid; align-content:start; gap:5px; min-width:0 }
+.text-style-field > :is(label, span) { color:var(--muted); font-size:12px; font-weight:600 }
+.text-style-field [data-slot="select-trigger"] { min-width:0; padding-inline:7px; gap:3px }
+.text-properties textarea { field-sizing:fixed; height:106px; min-height:80px; padding:8px; resize:vertical; line-height:1.5 }
+.text-typography { display:grid; min-width:0; gap:8px; padding-top:10px; border-top:1px solid var(--line) }
+.text-format-row { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px }
+.annotation-format-row { grid-template-columns:minmax(0, 1fr) 34px }
+.text-format-row input { width:100%; min-width:0 }
+.text-format-row .text-size-input { padding-inline:6px; font-variant-numeric:tabular-nums }
+.text-format-row .text-color-input { height:36px; padding:5px; cursor:pointer }
+.text-color-input::-webkit-color-swatch-wrapper { padding:0 }
+.text-color-input::-webkit-color-swatch { border:1px solid #0002; border-radius:3px }
+.text-color-input::-moz-color-swatch { border:1px solid #0002; border-radius:3px }
+.text-list-section { border-top:1px solid var(--line); padding-top:10px }
+.text-list-section .text-list-hint { font-size:11px; line-height:1.65; margin-top:2px }
+.text-list-hint kbd { font:inherit; font-weight:600; color:var(--ink) }
 .text-selection-outline { fill:none; stroke:#76716e; stroke-width:.014; stroke-dasharray:.045 .035; pointer-events:none }
-.canvas-text-delete { color:var(--brand-deep); cursor:pointer }
-.canvas-text-delete > rect { fill:#fff; stroke:#e4c6c2; stroke-width:.015 }
-.canvas-text-delete > svg { pointer-events:none }
-.canvas-text-delete:hover > rect { fill:#faece9; stroke:var(--brand-outline) }
-.canvas-text-delete:focus-visible > rect { stroke:var(--brand-red); stroke-width:.027 }
+.canvas-delete-button {
+  color:var(--brand-deep); cursor:pointer; outline:none; user-select:none; -webkit-tap-highlight-color:transparent;
+}
+.canvas-delete-button > rect { fill:#fff; stroke:#e4c6c2; stroke-width:.015 }
+.canvas-delete-button > svg { pointer-events:none }
+.canvas-delete-button:hover > rect { fill:#faece9; stroke:var(--brand-outline) }
+.canvas-delete-button:focus-visible > rect { stroke:var(--brand-red); stroke-width:.027 }
+.text-width-handle { fill:#fff; stroke:#76716e; stroke-width:.022; cursor:ew-resize }
+.text-width-handle:hover { fill:#f1edeb }
 .font-resize-handle { fill:#fff; stroke:#76716e; stroke-width:.022; cursor:nwse-resize }
 .font-resize-handle:hover { fill:#f1edeb }
 .pdf-import { display:grid; gap:12px }
@@ -340,3 +364,46 @@ button.primary:is(.ui-button, .ui-icon-button):not(:disabled):hover { background
 
 main.no-project { grid-template-columns:minmax(0, 1fr) }
 .no-project .annotation-workspace { grid-column:1 }
+
+.text-list-controls { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:2px; padding:3px; border-radius:7px; background:var(--rail-2) }
+.text-list-controls .ui-button { height:29px; padding:0; border:1px solid transparent; background:transparent; box-shadow:none }
+.text-list-controls .ui-button:hover { background:#fff }
+.text-list-controls .ui-button[aria-pressed=true] { background:#fff; border-color:#ebc4bc; color:var(--brand-deep) }
+
+.annotation-list .ui-button[aria-pressed=true] { background:#faece9; color:var(--brand-deep); box-shadow:inset 2px 0 var(--brand-red) }
+[data-selected-annotation] > .annotation-label-box { fill:#fff7f5; stroke:var(--brand-deep); stroke-width:.032 }
+
+.annotation-shape-options { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px }
+.annotation-shape-options .ui-button { padding-inline:4px }
+.annotation-area-options { display:grid; gap:7px }
+.annotation-area-options label { display:flex; align-items:center; gap:6px; font-size:12px }
+.annotation-area-options input[type=color] { width:38px; height:24px; padding:2px }
+[data-selected-area] > .annotation-area-shape { stroke-width:.045 }
+.annotation-line-style { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px }
+
+.annotation-transparency { display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px; font-size:12px }
+.annotation-transparency span { color:var(--muted); font-variant-numeric:tabular-nums }
+.annotation-transparency input { grid-column:1 / -1; width:100%; margin:0; accent-color:var(--brand-red) }
+
+.movable-annotation-area { cursor:grab }
+[data-dragging-area] > .movable-annotation-area { cursor:grabbing }
+
+.annotation-line-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; gap:6px }
+.annotation-line-row .ui-button { padding-inline:6px }
+.annotation-line-row > label { white-space:nowrap }
+.annotation-line-row input[type=color] { width:24px; height:27px }
+.annotation-region-style, .annotation-list-section {
+  display:grid; min-width:0; gap:7px; padding-top:8px; border-top:1px solid var(--line);
+}
+.annotation-list-section h3 { margin:0; font-size:12px; font-weight:650 }
+.annotation-panel .material-picker .front-tools { gap:4px }
+.annotation-panel .material-picker .front-tools .ui-button { padding-inline:7px }
+@media (max-width:1100px) {
+  .annotation-line-row { grid-template-columns:minmax(0, 1fr) }
+}
+
+.graphic-resize-handle { fill:#fff; stroke:var(--brand-red); stroke-width:.022; cursor:nwse-resize }
+.graphic-resize-handle:hover { fill:#faece9 }
+
+.text-spacing-row label { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; font-weight:600 }
+.text-spacing-row input { height:36px; padding-inline:6px; font-variant-numeric:tabular-nums }

@@ -25,11 +25,11 @@
 @layer base {
   :is([data-slot="button"], .ui-button, .ui-icon-button), [data-slot="input"], [data-slot="textarea"],
   [data-slot="badge"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"],
-  [data-slot="dialog-content"] {
+  [data-slot="dialog-content"], [data-slot="select-trigger"], [data-slot="select-content"] {
     border: 0 solid var(--line);
   }
 
-  :is([data-slot="button"], .ui-button, .ui-icon-button) {
+  :is([data-slot="button"], .ui-button, .ui-icon-button, [data-slot="select-trigger"]) {
     appearance: none;
     color: inherit;
     background-color: transparent;

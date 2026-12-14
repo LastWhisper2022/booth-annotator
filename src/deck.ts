@@ -6,18 +6,28 @@ export type DeviceType = typeof deviceTypes[number]
 export type DeviceSize = { w: number; h: number }
 export type Device = { type: DeviceType; x: number; y: number; w?: number; h?: number }
 export const defaultDeviceSize: DeviceSize = { w: .27, h: .27 }
-export type Grid = { width: number; depth: number; step: number }
+export const defaultGridColor = '#2b6caa'
+export type Grid = { width: number; depth: number; step: number; color?: string }
 export type SlideImage = {
   id: string; name: string; data: string; x: number; y: number; w: number; h: number
   grid?: Grid; counted?: boolean; locked?: boolean; devices: Device[]
 }
 export type CanvasAnchor = Point & { imageId?: string }
+export type AnnotationAreaKind = 'rectangle' | 'rounded' | 'polygon'
+export type AnnotationArea = { kind: AnnotationAreaKind; points: CanvasAnchor[]; color: string; glow: boolean; glowStrength?: number; filled?: boolean; transparency?: number }
+
+export function areaBounds(points: Point[]) {
+  const x = Math.min(...points.map(point => point.x))
+  const y = Math.min(...points.map(point => point.y))
+  return { x, y, w: Math.max(...points.map(point => point.x)) - x, h: Math.max(...points.map(point => point.y)) - y }
+}
 export function resolveAnchor(anchor: CanvasAnchor, images: SlideImage[]): Point {
   const image = anchor.imageId && images.find(item => item.id === anchor.imageId)
   return image ? { x: image.x + image.w * anchor.x, y: image.y + image.h * anchor.y } : anchor
 }
 export type GalleryImage = { id: string; name: string; data: string; w: number; h: number }
 export const canvasFonts = [
+  { name: 'Noto Sans SC', label: '思源黑体', fallback: 'sans-serif' },
   { name: 'Microsoft YaHei', label: '微软雅黑', fallback: 'PingFang SC, sans-serif' },
   { name: 'SimSun', label: '宋体', fallback: 'Songti SC, serif' },
   { name: 'KaiTi', label: '楷体', fallback: 'Kaiti SC, serif' },
@@ -26,10 +36,16 @@ export const canvasFonts = [
 ] as const
 type CanvasFont = typeof canvasFonts[number]['name']
 
+export type TextWeight = 300 | 400 | 500 | 600 | 700 | 900
+export type TextList = 'ordered' | 'unordered'
+export const defaultTextLineHeight = 1.2
+export type TextStyle = { lineHeight?: number; letterSpacing?: number; weight?: TextWeight; font: number; fontFamily?: CanvasFont; bold?: boolean; color: string }
+export const defaultTextStyle: TextStyle = { font: 24, color: '#202731' }
+
 export type CanvasItem = { id: string; x: number; y: number } & (
-  { text: string; font: number; fontFamily?: CanvasFont; bold?: boolean; color: string; anchor?: CanvasAnchor; texts?: LabelTexts } | Omit<Device, 'x' | 'y'> | { material: GalleryImage }
+  ({ text: string; textWidth?: number; list?: TextList; listEnd?: number; anchor?: CanvasAnchor; area?: AnnotationArea; lineColor?: string; dashed?: boolean; texts?: LabelTexts } & TextStyle) | Omit<Device, 'x' | 'y'> | { material: GalleryImage }
 )
-export type FrontPage = { images: SlideImage[]; background?: string; items?: CanvasItem[] }
+export type FrontPage = { images: SlideImage[]; trimToImageId?: string; background?: string; items?: CanvasItem[] }
 export type LayoutCanvas = { id: string; name: string; page: FrontPage; legacy?: 'overview' | 'plan' }
 export const emptyPage: FrontPage = { images: [] }
 export type Front = { event: string; booth: string; size: string; overview: FrontPage; plan: FrontPage; rows: { name: string; quantity: string }[] }

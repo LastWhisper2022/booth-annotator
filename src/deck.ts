@@ -10,7 +10,7 @@ export const defaultGridColor = '#2b6caa'
 export type Grid = { width: number; depth: number; step: number; color?: string }
 export type SlideImage = {
   id: string; name: string; data: string; x: number; y: number; w: number; h: number
-  grid?: Grid; counted?: boolean; locked?: boolean; devices: Device[]
+  grid?: Grid; counted?: boolean; locked?: boolean; cover?: boolean; devices: Device[]
 }
 export type CanvasAnchor = Point & { imageId?: string }
 export type AnnotationAreaKind = 'rectangle' | 'rounded' | 'polygon'

@@ -319,21 +319,25 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   latest.current = page
   const put = (next: SlideImage, label: string, batch?: string) =>
     updatePage({ ...page, images: page.images.map(item => item.id === next.id ? next : item),
-      trimToImageId: page.trimToImageId === next.id && !fillsCanvas(next) ? undefined : page.trimToImageId,
+      trimToImageId: (next.cover && !page.images.find(item => item.id === next.id)?.cover) || (page.trimToImageId === next.id && !fillsCanvas(next)) ? undefined : page.trimToImageId,
     }, label, batch && next.id + '-' + batch)
-  function fitImageToCanvas(image: SlideImage) {
+  function fitImageToCanvas(image: SlideImage, cover = false) {
     const ratio = image.w / image.h
-    const w = Math.min(slideWidth, slideHeight * ratio)
-    const h = Math.min(slideHeight, slideWidth / ratio)
+    const w = cover ? Math.max(slideWidth, slideHeight * ratio) : Math.min(slideWidth, slideHeight * ratio)
+    const h = cover ? Math.max(slideHeight, slideWidth / ratio) : Math.min(slideHeight, slideWidth / ratio)
     const x = (slideWidth - w) / 2
     const y = (slideHeight - h) / 2
-    if ([x - image.x, y - image.y, w - image.w, h - image.h].every(delta => Math.abs(delta) < 1e-8)) return
-    put({ ...image, x, y, w, h }, '铺满画布')
+    if (Boolean(image.cover) === cover &&
+      [x - image.x, y - image.y, w - image.w, h - image.h].every(delta => Math.abs(delta) < 1e-8)) return
+    put({ ...image, x, y, w, h, cover: cover || undefined }, cover ? '完全填充画布' : '铺满画布')
   }
   const coordinate = (x: number, y: number) => new DOMPoint(x, y).matrixTransform(svg.current!.getScreenCTM()!.inverse())
   function constrainRegionPoint(point: CanvasAnchor, image?: SlideImage) {
-    const { x, y, w, h } = image ?? annotationBounds
-    return { x: Math.max(x, Math.min(x + w, point.x)), y: Math.max(y, Math.min(y + h, point.y)) }
+    const { x, y, w, h } = annotationBounds
+    return {
+      x: Math.max(x, image?.x ?? x, Math.min(x + w, image ? image.x + image.w : x + w, point.x)),
+      y: Math.max(y, image?.y ?? y, Math.min(y + h, image ? image.y + image.h : y + h, point.y)),
+    }
   }
   function acceptRegion(kind: AnnotationAreaKind, points: CanvasAnchor[], image?: SlideImage) {
     const bounds = areaBounds(points)
@@ -846,8 +850,11 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       {inspector === 'image' && image && <div className="image-properties panel-section" role="group" aria-label="选中图片属性">
         <div className="front-fields">
           {([['x', '横坐标'], ['y', '纵坐标'], ['w', '图片宽'], ['h', '图片高']] as const).map(([field, label]) =>
-            <DimensionField key={image.id + field} label={label} min={field === 'w' || field === 'h' ? .001 : 0}
-              max={field === 'x' || field === 'w' ? slideWidth : slideHeight} value={image[field]} disabled={image.locked}
+            <DimensionField key={image.id + field} label={label}
+              min={field === 'w' || field === 'h' ? .001 : image.cover
+                ? Math.min(0, field === 'x' ? slideWidth - image.w : slideHeight - image.h) : 0}
+              max={image.cover && (field === 'x' || field === 'y') ? 0 : field === 'x' || field === 'w' ? slideWidth : slideHeight}
+              value={image[field]} disabled={image.locked || (image.cover && (field === 'w' || field === 'h'))}
               onCommit={value => put({ ...image, [field]: value }, '调整' + label, field)}/>)}
         </div>
         <div className="front-tools">
@@ -863,11 +870,16 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           {kind === 'plan' && <label><input type="checkbox" checked={image.counted !== false}
             onChange={event => put({ ...image, counted: event.target.checked }, '调整点位计入清单')}/> 点位计入配置清单</label>}
         </div>
-        <label className="image-trim-control" data-disabled={!fillsCanvas(image) || undefined}>
-          <input type="checkbox" checked={trimImage?.id === image.id} disabled={!fillsCanvas(image)}
+        <label className="image-trim-control" data-disabled={image.cover || !fillsCanvas(image) || undefined}>
+          <input type="checkbox" checked={trimImage?.id === image.id} disabled={image.cover || !fillsCanvas(image)}
             onChange={event => updatePage({ ...page, trimToImageId: event.currentTarget.checked ? image.id : undefined },
               event.currentTarget.checked ? '消除空白画布' : '恢复空白画布')}/>
-          <span>消除空白画布{!fillsCanvas(image) && <small>铺满画布后可用</small>}</span>
+          <span>消除空白画布{!image.cover && !fillsCanvas(image) && <small>铺满画布后可用</small>}</span>
+        </label>
+        <label className="image-trim-control" data-disabled={image.locked || (!image.cover && !fillsCanvas(image)) || undefined}>
+          <input type="checkbox" checked={Boolean(image.cover)} disabled={image.locked || (!image.cover && !fillsCanvas(image))}
+            onChange={event => fitImageToCanvas(image, event.currentTarget.checked)}/>
+          <span>完全填充画布{image.cover && !image.locked && <small>拖动图片调整显示范围</small>}</span>
         </label>
         {image.grid && <div className="front-fields">
           {([['width', '展位宽度（米）'], ['depth', '展位进深（米）'], ['step', '格距（米）']] as const).map(([field, label]) =>
@@ -1051,8 +1063,12 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             setPreview({ ...image, w, h: w * ratio })
             return
           }
-          setPreview({ ...image, x: Math.max(0, Math.min(slideWidth - image.w, image.x + point.x - x)),
-            y: Math.max(0, Math.min(slideHeight - image.h, image.y + point.y - y)) })
+          const nextX = image.x + point.x - x
+          const nextY = image.y + point.y - y
+          const clamp = (value: number, spare: number) => image.cover
+            ? Math.min(0, Math.max(Math.min(0, spare), value))
+            : Math.max(0, Math.min(spare, value))
+          setPreview({ ...image, x: clamp(nextX, slideWidth - image.w), y: clamp(nextY, slideHeight - image.h) })
         }}
         onPointerUp={event => {
           if (rectanglePointer.current === event.pointerId && regionDraft && (annotationShape === 'rectangle' || annotationShape === 'rounded')) {
@@ -1166,7 +1182,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               </g>
             })}
             {item.id === selected && <rect width={item.w} height={item.h} fill="none" stroke="#bf1c13" strokeWidth=".024" pointerEvents="none"/>}
-            {item.id === selected && !item.locked && !tool && !activeMaterial && <rect aria-label="缩放图片" x={item.w - .09} y={item.h - .09} width=".18" height=".18"
+            {item.id === selected && !item.locked && !item.cover && !tool && !activeMaterial && <rect aria-label="缩放图片" x={item.w - .09} y={item.h - .09} width=".18" height=".18"
               fill="#fff" stroke="#bf1c13" strokeWidth=".024" style={{ cursor: 'nwse-resize' }}
               onPointerDown={event => {
                 event.stopPropagation()

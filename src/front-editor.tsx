@@ -726,6 +726,12 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     {error && <span className="editor-error" role="alert">{error}</span>}
     <aside className="canvas-inspector" aria-label="画布属性面板">
       <div className="inspector-heading"><span>属性与工具</span>
+        {inspector === 'template' && page.template && <Button size="1" danger onClick={() => {
+          updatePage({ ...page, template: undefined, items: page.items?.filter(item => !item.templateLightId) }, '取消插入模板')
+          setTemplatePlacement(undefined)
+          select('')
+          setInspector(undefined)
+        }}>取消插入</Button>}
         {inspector === 'image' && image && <IconButton size="1" danger label="移除选中图片" icon={TrashIcon} onClick={() => {
             if (anchor?.imageId === image.id) setAnchor(undefined)
             updatePage({ ...page, images: page.images.filter(item => item.id !== image.id),

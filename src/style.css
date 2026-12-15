@@ -474,3 +474,4 @@ main.no-project { grid-template-columns:minmax(0, 1fr) }
 }
 .structure-preset-menu li > .ui-icon-button { margin-right:3px }
 .structure-preset-menu p { padding:7px; color:var(--muted) }
+

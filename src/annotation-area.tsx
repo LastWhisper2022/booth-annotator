@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { annotationDash, areaGlowStrength, areaIsFilled, areaTransparency, roundedAreaRadius } from './annotation-geometry'
+import { annotationDash, areaBorderWidth, areaGlowStrength, areaIsFilled, areaTransparency, roundedAreaRadius } from './annotation-geometry'
 import type { Point } from './ppt'
 import { areaBounds, resolveAnchor, type AnnotationArea, type SlideImage } from './deck'
 
@@ -17,7 +17,7 @@ export function AnnotationAreaShape({ area, images, dashed = false, interactive 
     fillOpacity: (100 - areaTransparency(area)) / 100,
     stroke: area.color,
     strokeDasharray: dashed ? annotationDash : undefined,
-    strokeWidth: .027 + .018 * Math.min(1, glow),
+    strokeWidth: areaBorderWidth(area) / 72,
     strokeLinejoin: 'round' as const,
     pointerEvents: interactive ? 'visible' : 'none',
     style: glow > 0 ? { filter: `drop-shadow(0 0 ${3 * glow}px ${area.color}) drop-shadow(0 0 ${6 * glow}px ${area.color})` } : undefined,

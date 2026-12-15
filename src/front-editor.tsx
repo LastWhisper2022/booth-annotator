@@ -1,6 +1,8 @@
-import { normalizeAngle, rotatedSize } from './graphic-rotation'
+import { lightKinds, readTemplateDefaults, rememberTemplate, templateImageFrame, templateLayout, templateLightCounts, templateLightGraphic, type BoothTemplate, type LightKind } from './booth-template'
+import { TemplatePanel } from './template-panel'
+import { normalizeAngle, rotateOffset, rotatedSize } from './graphic-rotation'
 import { galleryWithBuiltIns, isBuiltInMaterial } from './gallery-materials'
-import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine } from './annotation-geometry'
+import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, defaultPolygonBorderWidth } from './annotation-geometry'
 import { editListText, fontWeights, softTextBreak, textFontFamily, textParagraphs, textWeight } from './text-layout'
 import { AnnotationAreaShape, AnnotationArrow } from './annotation-area'
 import { HistoryControls, type HistoryState } from './history-controls'
@@ -18,7 +20,7 @@ import { DeviceSymbol } from './device-symbols'
 import { loadImage, type MaterialSelection } from './project'
 
 type Term = { text: string; texts: LabelTexts; search: string }
-type Props = { lastTextStyle?: TextStyle; rememberTextStyle: (style: TextStyle) => void; choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: Partial<DeviceSize>) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
+type Props = { polygonBorderWidth?: number; rememberPolygonBorderWidth: (value: number) => void; lastTextStyle?: TextStyle; rememberTextStyle: (style: TextStyle) => void; choosePdf: () => void; deviceSizes: Partial<Record<DeviceType, DeviceSize>>; saveDeviceSize: (type: DeviceType, size: Partial<DeviceSize>) => void; gallery: GalleryImage[]; removeGalleryImage: (id: string) => void; saveGalleryImage: (image: GalleryImage) => void; lastMaterial?: MaterialSelection; rememberMaterial: (material: MaterialSelection) => void; history: HistoryState; endHistoryBatch: () => void; openLexicon: () => void; busy: boolean; status: string; rename: (name: string) => void; language: LabelLanguage; changeLanguage: (language: LabelLanguage) => void; terms: Term[]; canvas: LayoutCanvas; front: Front; update: (next: Front, label: string, batch?: string) => void; updatePage: (next: FrontPage, label: string, batch?: string) => void; title: string }
 function SymbolDimensions({ label, point, update }: {
   label: string; point: { w?: number; h?: number }; update: (size: DeviceSize) => void
 }) {
@@ -155,7 +157,7 @@ function fillsCanvas(image: SlideImage) {
     (Math.abs(image.w - slideWidth) < tolerance || Math.abs(image.h - slideHeight) < tolerance)
 }
 
-export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, history, endHistoryBatch, lastMaterial, rememberMaterial, lastTextStyle, rememberTextStyle, gallery: savedGallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize, choosePdf }: Props) {
+export function FrontEditor({ canvas, front, update, updatePage, title, terms, language, changeLanguage, busy, status, rename, openLexicon, history, endHistoryBatch, lastMaterial, rememberMaterial, polygonBorderWidth = defaultPolygonBorderWidth, rememberPolygonBorderWidth, lastTextStyle, rememberTextStyle, gallery: savedGallery, saveGalleryImage, removeGalleryImage, deviceSizes, saveDeviceSize, choosePdf }: Props) {
   const { page, legacy: kind } = canvas
   const gallery = galleryWithBuiltIns(savedGallery)
   const [, refreshFontLayout] = useState(0)
@@ -167,7 +169,9 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
   const [creationMode, setCreationMode] = useState<'text' | 'annotation'>()
   const markMode = creationMode === 'annotation'
   const textMode = creationMode === 'text'
-  const [inspector, setInspector] = useState<'image' | 'text' | 'annotation' | 'gallery' | 'project'>()
+  const [inspector, setInspector] = useState<'image' | 'text' | 'annotation' | 'gallery' | 'project' | 'template'>()
+  const [templatePlacement, setTemplatePlacement] = useState<string>()
+  const activeTemplateLight = inspector === 'template' && page.template?.lights.find(light => light.id === templatePlacement)
   const galleryOpen = inspector === 'gallery'
   const [anchor, setAnchor] = useState<CanvasAnchor>()
   const [annotationShape, setAnnotationShape] = useState<AnnotationAreaKind | 'point'>('point')
@@ -235,7 +239,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     else if (item.top < viewport.top) list.scrollTop += item.top - viewport.top
   }, [selected, inspector])
   const [objectPreview, setObjectPreview] = useState<CanvasItem>()
-  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; moveArea?: boolean; resizeGraphic?: boolean; rotateGraphic?: boolean; widthHandle?: { side: 'left' | 'right'; width: number }; fontHandle?: { w: number; h: number } }>(null)
+  const objectDrag = useRef<{ item: CanvasItem; x: number; y: number; moveAnchor?: boolean; moveArea?: boolean; polygonEdit?: number | 'rotate'; resizeGraphic?: boolean; rotateGraphic?: boolean; widthHandle?: { side: 'left' | 'right'; width: number }; fontHandle?: { w: number; h: number } }>(null)
   const addObject = (x: number, y: number, content: Omit<Extract<CanvasItem, { text: string }>, 'id' | 'x' | 'y'> | Omit<Device, 'x' | 'y'> | { material: GalleryImage }) => {
     const item = { id: crypto.randomUUID(), x, y, ...content }
     updatePage({ ...page, items: [...(page.items ?? []), item] }, 'type' in item ? '放置' + item.type : 'material' in item ? '放置材料图' : item.anchor ? '添加材料标注' : '插入文字')
@@ -347,7 +351,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       : point
     clearRegion()
     startLabel(normalize({ x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }),
-      { kind, points: points.map(normalize), ...areaStyle })
+      { kind, points: points.map(normalize), ...areaStyle, borderWidth: kind === 'polygon' ? polygonBorderWidth : undefined })
   }
   function closePolygon() {
     if (regionDraft && regionDraft.points.length >= 3) acceptRegion('polygon', regionDraft.points, regionDraft.image)
@@ -396,6 +400,40 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     svg.current!.setPointerCapture(event.pointerId)
     objectDrag.current = { item, x: point.x, y: point.y, moveAnchor }
   }
+  function openTemplate() {
+    setCreationMode(undefined); setAnchor(undefined); setTool(undefined); setMaterialId(''); select('')
+    setTemplatePlacement(undefined)
+    setInspector('template')
+    if (!page.template) updatePage({ ...page, template: readTemplateDefaults() }, '插入模板')
+  }
+
+  function changeTemplate(template: BoothTemplate, batch?: string) {
+    updatePage({ ...page, template }, '编辑模板', batch && 'template-' + batch)
+    rememberTemplate(template)
+  }
+
+  function changeTemplateLightKind(id: string, kind: LightKind) {
+    const template = page.template
+    if (!template) return
+    const lights = template.lights.map(light => light.id === id
+      ? { ...light, kind, name: light.name === lightKinds[light.kind] ? lightKinds[kind] : light.name } : light)
+    const next = { ...template, lights }
+    const material = templateLightGraphic(kind, gallery)
+    updatePage({ ...page, template: next, items: page.items?.map(item => item.templateLightId === id && 'material' in item
+      ? { ...item, material } : item) }, '修改模板灯具类型')
+    rememberTemplate(next)
+  }
+
+  function placeTemplateLight(point: CanvasAnchor) {
+    if (!activeTemplateLight || point.x < templateImageFrame.x) return
+    const material = templateLightGraphic(activeTemplateLight.kind, gallery)
+    const x = Math.max(templateImageFrame.x, Math.min(slideWidth - material.w, point.x - material.w / 2))
+    const y = Math.max(0, Math.min(slideHeight - material.h, point.y - material.h / 2))
+    updatePage({ ...page, items: [...(page.items ?? []), {
+      id: crypto.randomUUID(), templateLightId: activeTemplateLight.id, material, x, y,
+    }] }, '放置模板灯具')
+  }
+
   async function addImages(files: File[]) {
     setImporting(true)
     setError('')
@@ -406,10 +444,15 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         if (!['image/jpeg', 'image/png'].includes(file.type)) throw new Error('格式不支持')
         const data = await readImage(file)
         const bitmap = await loadImage(data)
-        const width = Math.min(5.5, bitmap.naturalWidth / bitmap.naturalHeight * 4.15)
+        const ratio = bitmap.naturalWidth / bitmap.naturalHeight
+        const frame = latest.current.template ? templateImageFrame : undefined
+        const width = Math.min(frame?.w ?? 5.5, ratio * (frame?.h ?? 4.15))
+        const height = width / ratio
         const index = latest.current.images.length + loaded.length
-        loaded.push({ id: crypto.randomUUID(), name: file.name, data, x: kind === 'overview' ? 6.65 : .65 + index % 2 * 6.15,
-          y: 1.65 + index % 3 * .15, w: width, h: width * bitmap.naturalHeight / bitmap.naturalWidth, counted: index === 0, devices: [] })
+        loaded.push({ id: crypto.randomUUID(), name: file.name, data,
+          x: frame ? frame.x + (frame.w - width) / 2 : kind === 'overview' ? 6.65 : .65 + index % 2 * 6.15,
+          y: frame ? frame.y + (frame.h - height) / 2 : 1.65 + index % 3 * .15,
+          w: width, h: height, counted: index === 0, devices: [] })
       } catch { failed.push(file.name) }
     }
     const current = latest.current
@@ -417,7 +460,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     if (loaded.length) {
       select(loaded.at(-1)!.id)
       setTool(undefined); setMaterialId(''); setCreationMode(undefined); setAnchor(undefined)
-      setInspector('image')
+      setInspector(current.template && inspector === 'template' ? 'template' : 'image')
     }
     if (failed.length) setError('图片导入失败：' + failed.join('、'))
     setImporting(false)
@@ -527,7 +570,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       closePolygon()
       return
     }
-    if (event.key === 'Escape') { setTool(undefined); setMaterialId(''); setCreationMode(undefined); setInspector(undefined); setAnchor(undefined); select('') }
+    if (event.key === 'Escape') { setTemplatePlacement(undefined); setTool(undefined); setMaterialId(''); setCreationMode(undefined); setInspector(undefined); setAnchor(undefined); select('') }
     if (event.key !== 'Delete' || (event.target as HTMLElement).closest('input,textarea')) return
     if (boundPoint || selectedGraphic) removeSelectedGraphic()
     else if (selectedItem) updatePage({ ...page, items: page.items?.filter(item => item.id !== selectedItem.id) }, '删除对象')
@@ -654,6 +697,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         <IconButton showLabel label="导入 PDF" icon={FileTextIcon} disabled={busy || importing} onClick={choosePdf}/>
         <IconButton showLabel label="插入文字" icon={TextIcon} aria-pressed={textMode}
           onClick={() => toggleCreation('text')}/>
+        <IconButton showLabel label="插入模板" icon={ReaderIcon} onClick={openTemplate}/>
         <span className="tool-divider" aria-hidden="true"/>
         <IconButton showLabel label="材料标注" icon={Pencil2Icon} aria-pressed={markMode}
           onClick={() => toggleCreation('annotation')}/>
@@ -691,6 +735,17 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
                     point.imageId === image.id ? resolveAnchor(point, page.images) : point) } } : item) }, '移除图片')
           }}/>}
       </div>
+      {inspector === 'template' && page.template && <TemplatePanel template={page.template}
+        change={changeTemplate} counts={templateLightCounts(page)} gallery={gallery} placing={templatePlacement}
+        insertPicture={() => fileInput.current?.click()}
+        changeLightKind={changeTemplateLightKind}
+        place={id => setTemplatePlacement(previous => previous === id ? undefined : id)}
+        removeLight={id => {
+          const template = { ...page.template!, lights: page.template!.lights.filter(light => light.id !== id) }
+          updatePage({ ...page, template, items: page.items?.filter(item => item.templateLightId !== id) }, '删除模板灯具及点位')
+          rememberTemplate(template)
+          if (templatePlacement === id) setTemplatePlacement(undefined)
+        }}/>}
       {galleryOpen && <section className="panel-section">
         <Button disabled={uploadingMaterial} onClick={() => galleryInput.current?.click()}>上传材料图</Button>
         <input ref={galleryInput} hidden type="file" aria-label="选择材料图" accept="image/png,image/jpeg,image/webp"
@@ -814,6 +869,13 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               }}/></label>
             </div>
             {region && <div className="annotation-region-style" role="group" aria-label="区域样式">
+              {region.kind === 'polygon' && <DimensionField label="边框宽度（pt）" min={.5} max={12} precision={1}
+                value={region.borderWidth ?? (existing ? defaultPolygonBorderWidth : polygonBorderWidth)}
+                onCommit={borderWidth => {
+                  rememberPolygonBorderWidth(borderWidth)
+                  if (anchor && pendingArea) setPendingArea({ ...pendingArea, borderWidth })
+                  else if (existing?.area) putObject({ ...existing, area: { ...existing.area, borderWidth } }, '调整多边形边框宽度', 'polygon-border')
+                }}/>}
               <label>区域颜色 <input aria-label="填充颜色" type="color" value={region.color}
                 onChange={event => changeAreaStyle({ color: event.currentTarget.value })}/></label>
               <label><input type="checkbox" checked={areaIsFilled(region)}
@@ -912,7 +974,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         <p className="inspector-empty">选择工具或画布对象查看属性。</p>}
     </aside>
     <div className="slide-stage">
-      <div className="stage-bed" data-mode={markMode || anchor ? 'mark' : textMode ? 'text' : tool || activeMaterial ? 'place' : undefined} data-file-hover={fileOverCanvas || undefined} data-lock-feedback={Boolean(lockFeedback) || undefined}>
+      <div className="stage-bed" data-mode={markMode || anchor ? 'mark' : textMode ? 'text' : tool || activeMaterial || activeTemplateLight ? 'place' : undefined} data-file-hover={fileOverCanvas || undefined} data-lock-feedback={Boolean(lockFeedback) || undefined}>
         <div role="status" className="canvas-lock-status">
           {lockFeedback > 0 && <div className="canvas-lock-feedback">
             <LockClosedIcon aria-hidden="true"/> 图片已固定，解锁后可拖动
@@ -927,6 +989,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           svg.current?.focus()
           const point = coordinate(event.clientX, event.clientY)
           if (point.x < 0 || point.x > slideWidth || point.y < 0 || point.y > slideHeight) return
+          if (activeTemplateLight) return
           if (textMode) { insertTextAt(point); return }
           if (markMode) {
             if (annotationShape === 'point') startLabel(point)
@@ -972,7 +1035,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             return
           }
           if (objectDrag.current) {
-            const { item, x, y, moveAnchor, moveArea, resizeGraphic: resizingGraphic, rotateGraphic, fontHandle, widthHandle } = objectDrag.current
+            const { item, x, y, moveAnchor, moveArea, polygonEdit, resizeGraphic: resizingGraphic, rotateGraphic, fontHandle, widthHandle } = objectDrag.current
             const point = coordinate(event.clientX, event.clientY)
             if (rotateGraphic && !('text' in item)) {
               const material = 'material' in item ? item.material : undefined
@@ -1008,6 +1071,34 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               setObjectPreview(font === item.font ? undefined : { ...item, font })
               return
             }
+            if (polygonEdit !== undefined && 'text' in item && item.area?.kind === 'polygon' && item.anchor) {
+              const points = item.area.points.map(vertex => resolveAnchor(vertex, page.images))
+              const bounds = areaBounds(points)
+              const center = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }
+              const rotation = polygonEdit === 'rotate' ? nextRotation(center, { x, y }, point) : 0
+              const transform = (vertex: CanvasAnchor, position: CanvasAnchor) => {
+                const source = page.images.find(image => image.id === vertex.imageId)
+                return source ? { imageId: source.id, x: (position.x - source.x) / source.w, y: (position.y - source.y) / source.h }
+                  : position
+              }
+              const rotated = (position: CanvasAnchor) => {
+                const offset = rotateOffset(position.x - center.x, position.y - center.y, rotation)
+                return { x: center.x + offset.x, y: center.y + offset.y }
+              }
+              const vertex = typeof polygonEdit === 'number' ? points[polygonEdit] : undefined
+              const adjusted = vertex && constrainRegionPoint({ x: vertex.x + point.x - x, y: vertex.y + point.y - y })
+              if (!rotation && (!vertex || !adjusted || Math.hypot(adjusted.x - vertex.x, adjusted.y - vertex.y) < .005)) {
+                setObjectPreview(undefined)
+                return
+              }
+              setObjectPreview({ ...item,
+                anchor: rotation ? transform(item.anchor, rotated(resolveAnchor(item.anchor, page.images))) : item.anchor,
+                area: { ...item.area, points: item.area.points.map((original, index) => rotation
+                  ? transform(original, rotated(points[index]))
+                  : index === polygonEdit && adjusted ? transform(original, adjusted) : original) },
+              })
+              return
+            }
             if (moveArea && 'text' in item && item.area && item.anchor) {
               const bounds = areaBounds(item.area.points.map(vertex => resolveAnchor(vertex, page.images)))
               const limit = (delta: number, min: number, max: number) =>
@@ -1038,7 +1129,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               return
             }
             const { w, h } = 'material' in item ? item.material : { w: 'text' in item ? item.textWidth ?? .15 : .15, h: .15 }
-            setObjectPreview({ ...item, x: Math.max(0, Math.min(slideWidth - w, item.x + point.x - x)),
+            setObjectPreview({ ...item, x: Math.max(item.templateLightId ? templateImageFrame.x : 0, Math.min(slideWidth - w, item.x + point.x - x)),
               y: Math.max(0, Math.min(slideHeight - h, item.y + point.y - y)) })
             return
           }
@@ -1093,7 +1184,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             if (gesture?.fontHandle && 'text' in objectPreview) changeTextStyle(objectPreview, {}, '调整字号')
             else if (gesture?.rotateGraphic) commitGraphicRotation(objectPreview)
             else if (gesture?.resizeGraphic) commitGraphicSize(objectPreview, '缩放材料图形')
-            else putObject(objectPreview, gesture?.widthHandle ? '调整文本框宽度' : gesture?.moveArea ? '移动标注区域' : gesture?.moveAnchor ? '移动标注起点' : '移动对象')
+            else putObject(objectPreview, gesture?.widthHandle ? '调整文本框宽度' : gesture?.polygonEdit !== undefined ? (gesture.polygonEdit === 'rotate' ? '旋转多边形' : '调整多边形顶点') : gesture?.moveArea ? '移动标注区域' : gesture?.moveAnchor ? '移动标注起点' : '移动对象')
           }
           drag.current = null; objectDrag.current = null; boundDrag.current = null
           setPreview(undefined); setObjectPreview(undefined)
@@ -1110,6 +1201,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             if (event.button !== 0) return
             event.stopPropagation()
             const point = coordinate(event.clientX, event.clientY)
+            if (activeTemplateLight) { placeTemplateLight(point); return }
             if (textMode) { insertTextAt(point); return }
             if (markMode && annotationShape !== 'point') { beginRegion(event, point, item); return }
             select(item.id)
@@ -1195,6 +1287,20 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               }}/>}
           </g>
         })}
+        {page.template && <g pointerEvents="none" aria-label="展位模板内容">
+          <rect x="0" y="0" width="5.65" height={slideHeight} fill="#fff"/>
+          {!page.images.length && <g>
+            <rect {...{ x: templateImageFrame.x, y: templateImageFrame.y, width: templateImageFrame.w, height: templateImageFrame.h }}
+              fill="none" stroke="#ddd6d1" strokeWidth=".018" strokeDasharray=".10 .07"/>
+            <text x={templateImageFrame.x + templateImageFrame.w / 2} y="3.7" textAnchor="middle"
+              fill="#6d6662" fontSize=".21">导入展位图片</text>
+          </g>}
+          {templateLayout(page).map((row, index) => <g key={index}>
+            {row.light && <image href={templateLightGraphic(row.light, gallery).data}
+              x=".40" y={row.y} width=".22" height={row.h * .88} preserveAspectRatio="xMidYMid meet"/>}
+            <text x={row.x} y={row.y + row.font / 72} fontFamily="Arial, sans-serif" fontSize={row.font / 72} fill={'#' + row.color}>{row.text}</text>
+          </g>)}
+        </g>}
         {annotations.map(original => {
           const item = objectPreview?.id === original.id && 'text' in objectPreview ? objectPreview : original
           return item.area && <g key={item.id} aria-label="标注区域"
@@ -1220,7 +1326,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         {regionDraft && regionCursor && annotationShape !== 'point' && (annotationShape === 'polygon'
           ? <g className="annotation-region-preview" pointerEvents="none">
             <polyline points={[...regionDraft.points, regionCursor].map(point => `${point.x},${point.y}`).join(' ')}
-              fill="none" stroke={areaStyle.color} strokeWidth=".03" strokeDasharray=".08 .04"/>
+              fill="none" stroke={areaStyle.color} strokeWidth={polygonBorderWidth / 72} strokeDasharray=".08 .04"/>
             {regionDraft.points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={index ? .05 : .085}
               fill={index ? areaStyle.color : '#fff'} stroke={areaStyle.color} strokeWidth=".025"/>)}
           </g>
@@ -1352,6 +1458,26 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             </>}
           </g>
         })}
+        {!markMode && !textMode && !tool && !activeMaterial && (() => {
+          const item = objectPreview?.id === selected ? objectPreview : selectedItem
+          if (!item || !('text' in item) || item.area?.kind !== 'polygon') return
+          const points = item.area.points.map(vertex => resolveAnchor(vertex, page.images))
+          const bounds = areaBounds(points)
+          const startEdit = (event: PointerEvent<SVGCircleElement>, polygonEdit: number | 'rotate') => {
+            const start = startGraphicGesture(event)
+            if (start) objectDrag.current = { item, x: start.x, y: start.y, polygonEdit }
+          }
+          const rotateX = bounds.x + bounds.w / 2
+          const rotateY = bounds.y - .33 >= annotationBounds.y + .12
+            ? bounds.y - .33 : Math.min(annotationBounds.y + annotationBounds.h - .13, bounds.y + bounds.h + .33)
+          return <g aria-label="多边形编辑手柄">
+            <GraphicRotateHandle x={Math.max(annotationBounds.x + .13, Math.min(annotationBounds.x + annotationBounds.w - .13, rotateX))}
+              y={rotateY} onPointerDown={event => startEdit(event, 'rotate')}/>
+            {points.map((vertex, index) => <circle key={index} cx={vertex.x} cy={vertex.y} r=".075"
+              className="polygon-vertex-handle" aria-label={`拖动顶点 ${index + 1}`}
+              onPointerDown={event => startEdit(event, index)}/>)}
+          </g>
+        })()}
         {draftLeader && draftBox && <g className="draft-annotation" aria-label="标注预览" pointerEvents="none">
           <AnnotationArrow {...draftLeader} color={annotationLineColor} dashed={annotationDashed}/>
           <rect x={draftBox.x} y={draftBox.y} width={draftBox.w} height={draftBox.h}
@@ -1362,7 +1488,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       </svg>
       </div>
       <div className="stage-status">
-        <span>{anchor ? '请选择或输入材料' : markMode ? '材料标注模式' : textMode ? '插入文字模式' : tool ? tool + '放置模式' : activeMaterial ? '材料图放置模式' : '16:9 宽屏画布'}</span>
+        <span>{activeTemplateLight ? '点击右侧图片放置 ' + activeTemplateLight.name : anchor ? '请选择或输入材料' : markMode ? '材料标注模式' : textMode ? '插入文字模式' : tool ? tool + '放置模式' : activeMaterial ? '材料图放置模式' : '16:9 宽屏画布'}</span>
         <span className="canvas-status" role="status" title={status} data-saved={status.includes('已保存到此浏览器') || undefined}>{status}</span>
       </div>
     </div>

@@ -363,7 +363,7 @@ function App() {
       const canvas: LayoutCanvas = { id: crypto.randomUUID(), name: '画布 1', page: emptyPage }
       const next = {
         ...newProject(name), materials: project?.materials ?? builtIn, gallery: project?.gallery,
-        deviceSizes: project?.deviceSizes, language: project?.language, lastTextStyle: project?.lastTextStyle,
+        deviceSizes: project?.deviceSizes, language: project?.language, lastTextStyle: project?.lastTextStyle, polygonBorderWidth: project?.polygonBorderWidth,
         layouts: [canvas], order: [canvas.id], canvas: canvas.id,
       }
       await saveProject(next)
@@ -536,6 +536,8 @@ function App() {
             ...previous, deviceSizes: { ...previous.deviceSizes, [type]: { ...defaultDeviceSize, ...previous.deviceSizes?.[type], ...size } },
           })}
           gallery={project?.gallery ?? []} saveGalleryImage={saveGalleryImage} removeGalleryImage={removeGalleryImage} language={language} changeLanguage={changeLanguage}
+          polygonBorderWidth={project?.polygonBorderWidth}
+          rememberPolygonBorderWidth={polygonBorderWidth => setProject(previous => previous && { ...previous, polygonBorderWidth })}
           lastTextStyle={project?.lastTextStyle}
           rememberTextStyle={lastTextStyle => setProject(previous => previous && { ...previous, lastTextStyle })}
           lastMaterial={project?.lastMaterial}

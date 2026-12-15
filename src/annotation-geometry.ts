@@ -3,6 +3,13 @@ import type { Point } from './ppt'
 
 export const defaultAnnotationLine = '#cf292f'
 export const annotationDash = '.085 .055'
+export const defaultPolygonBorderWidth = 2
+
+export function areaBorderWidth(area: AnnotationArea) {
+  if (area.kind === 'polygon' && area.borderWidth !== undefined) return area.borderWidth
+  const glow = area.glow ? areaGlowStrength(area) / 60 : 0
+  return (area.kind === 'polygon' ? defaultPolygonBorderWidth : 1.94) + 1.3 * Math.min(1, glow)
+}
 
 export function areaIsFilled(area: AnnotationArea) {
   return area.filled ?? area.kind === 'polygon'

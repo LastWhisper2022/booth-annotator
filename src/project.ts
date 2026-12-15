@@ -4,7 +4,7 @@ import type { LabelLanguage, LabelTexts, Mark } from './ppt'
 export type Material = { zh: string; zhHant?: string; en: string; aliases: string }
 export type Photo = { id: string; name: string; blob: Blob; marks: Mark[] }
 export type MaterialSelection = { text: string; texts?: LabelTexts }
-export type Project = { updatedAt?: number; deviceSizes?: Partial<Record<DeviceType, DeviceSize>>; gallery?: GalleryImage[]; lastMaterial?: MaterialSelection; lastTextStyle?: TextStyle; layouts?: LayoutCanvas[]; order?: string[]; canvas?: string; front?: Front; language?: LabelLanguage; id: string; name: string; photos: Photo[]; active: string; materials: Material[]; recent: string[] }
+export type Project = { updatedAt?: number; deviceSizes?: Partial<Record<DeviceType, DeviceSize>>; gallery?: GalleryImage[]; lastMaterial?: MaterialSelection; lastTextStyle?: TextStyle; polygonBorderWidth?: number; layouts?: LayoutCanvas[]; order?: string[]; canvas?: string; front?: Front; language?: LabelLanguage; id: string; name: string; photos: Photo[]; active: string; materials: Material[]; recent: string[] }
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open('booth-annotator', 1)
   request.onupgradeneeded = () => request.result.createObjectStore('projects')

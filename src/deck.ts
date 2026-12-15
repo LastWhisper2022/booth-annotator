@@ -1,3 +1,4 @@
+import type { BoothTemplate } from './booth-template'
 import type { LabelLanguage, LabelTexts, Point } from './ppt'
 export const slideWidth = 40 / 3
 export const slideHeight = 7.5
@@ -14,7 +15,7 @@ export type SlideImage = {
 }
 export type CanvasAnchor = Point & { imageId?: string }
 export type AnnotationAreaKind = 'rectangle' | 'rounded' | 'polygon'
-export type AnnotationArea = { kind: AnnotationAreaKind; points: CanvasAnchor[]; color: string; glow: boolean; glowStrength?: number; filled?: boolean; transparency?: number }
+export type AnnotationArea = { kind: AnnotationAreaKind; points: CanvasAnchor[]; color: string; glow: boolean; glowStrength?: number; filled?: boolean; transparency?: number; borderWidth?: number }
 
 export function areaBounds(points: Point[]) {
   const x = Math.min(...points.map(point => point.x))
@@ -42,10 +43,10 @@ export const defaultTextLineHeight = 1.2
 export type TextStyle = { lineHeight?: number; letterSpacing?: number; weight?: TextWeight; font: number; fontFamily?: CanvasFont; bold?: boolean; color: string }
 export const defaultTextStyle: TextStyle = { font: 24, color: '#202731' }
 
-export type CanvasItem = { id: string; x: number; y: number } & (
+export type CanvasItem = { id: string; x: number; y: number; templateLightId?: string } & (
   ({ text: string; textWidth?: number; list?: TextList; listEnd?: number; anchor?: CanvasAnchor; area?: AnnotationArea; lineColor?: string; dashed?: boolean; texts?: LabelTexts } & TextStyle) | Omit<Device, 'x' | 'y'> | { material: GalleryImage }
 )
-export type FrontPage = { images: SlideImage[]; trimToImageId?: string; background?: string; items?: CanvasItem[] }
+export type FrontPage = { template?: BoothTemplate; images: SlideImage[]; trimToImageId?: string; background?: string; items?: CanvasItem[] }
 export type LayoutCanvas = { id: string; name: string; page: FrontPage; legacy?: 'overview' | 'plan' }
 export const emptyPage: FrontPage = { images: [] }
 export type Front = { event: string; booth: string; size: string; overview: FrontPage; plan: FrontPage; rows: { name: string; quantity: string }[] }

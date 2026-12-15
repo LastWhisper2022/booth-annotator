@@ -1,5 +1,7 @@
+import { templateLayout, templateLightGraphic } from './booth-template'
+import { galleryWithBuiltIns } from './gallery-materials'
 import { rotateOffset } from './graphic-rotation'
-import { annotationLeader, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, roundedAreaRadius } from './annotation-geometry'
+import { annotationLeader, areaBorderWidth, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, roundedAreaRadius } from './annotation-geometry'
 import { pptTextFace, textBoxLines, textFontFamily, textParagraphs, textWeight } from './text-layout'
 import type { LabelLanguage } from './ppt'
 import PptxGenJS from 'pptxgenjs'
@@ -65,6 +67,17 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
       }
       for (const point of image.devices) addDevice(slide, point, x + w * point.x, y + h * point.y)
     }
+    if (page.template) {
+      const gallery = galleryWithBuiltIns([])
+      slide.addShape(ppt.ShapeType.rect, { x: 0, y: 0, w: 5.65, h: slideHeight,
+        fill: { color: 'FFFFFF' }, line: { transparency: 100 } })
+      for (const row of templateLayout(page)) {
+        if (row.light) slide.addImage({ data: templateLightGraphic(row.light, gallery).data,
+          x: .40, y: row.y, w: .22, h: row.h * .88 })
+        if (row.text) slide.addText(row.text, { x: row.x, y: row.y, w: row.w, h: row.h,
+          margin: 0, fontSize: row.font, color: row.color, valign: 'middle', wrap: false })
+      }
+    }
     for (const item of page.items ?? []) {
       if (!('text' in item) || !item.area) continue
       const { kind, color } = item.area
@@ -74,7 +87,7 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
       const hex = color.slice(1).toUpperCase()
       const options: PptxGenJS.ShapeProps = {
         ...bounds,
-        line: { color: hex, width: 1.94 + 1.3 * Math.min(1, glow), dashType: item.dashed ? 'dash' : 'solid' },
+        line: { color: hex, width: areaBorderWidth(item.area), dashType: item.dashed ? 'dash' : 'solid' },
         ...(glow > 0 ? { shadow: { type: 'outer', color: hex, blur: 9 * glow, offset: .01, opacity: Math.min(.95, .8 * glow) } } : {}),
         ...(areaIsFilled(item.area) ? { fill: { color: hex, transparency: areaTransparency(item.area) } } : {}),
       }

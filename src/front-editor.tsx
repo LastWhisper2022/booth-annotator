@@ -1,4 +1,4 @@
-import { lightKinds, readTemplateDefaults, rememberTemplate, templateImageFrame, templateLayout, templateLightCounts, templateLightGraphic, type BoothTemplate, type LightKind } from './booth-template'
+import { lightKinds, readTemplateDefaults, rememberTemplate, templateImageFrame, templateBulletX, templateLightIconX, templateLayout, templateLightCounts, templateLightGraphic, type BoothTemplate, type LightKind } from './booth-template'
 import { TemplatePanel } from './template-panel'
 import { normalizeAngle, rotateOffset, rotatedSize } from './graphic-rotation'
 import { galleryWithBuiltIns, isBuiltInMaterial } from './gallery-materials'
@@ -432,6 +432,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
     updatePage({ ...page, items: [...(page.items ?? []), {
       id: crypto.randomUUID(), templateLightId: activeTemplateLight.id, material, x, y,
     }] }, '放置模板灯具')
+    select('')
   }
 
   async function addImages(files: File[]) {
@@ -697,7 +698,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
         <IconButton showLabel label="导入 PDF" icon={FileTextIcon} disabled={busy || importing} onClick={choosePdf}/>
         <IconButton showLabel label="插入文字" icon={TextIcon} aria-pressed={textMode}
           onClick={() => toggleCreation('text')}/>
-        <IconButton showLabel label="插入模板" icon={ReaderIcon} onClick={openTemplate}/>
+        <IconButton showLabel label="插入模板" icon={ReaderIcon} aria-pressed={inspector === 'template'} onClick={openTemplate}/>
         <span className="tool-divider" aria-hidden="true"/>
         <IconButton showLabel label="材料标注" icon={Pencil2Icon} aria-pressed={markMode}
           onClick={() => toggleCreation('annotation')}/>
@@ -738,6 +739,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
       {inspector === 'template' && page.template && <TemplatePanel template={page.template}
         change={changeTemplate} counts={templateLightCounts(page)} gallery={gallery} placing={templatePlacement}
         insertPicture={() => fileInput.current?.click()}
+        exitEditing={() => { setTemplatePlacement(undefined); select(''); setInspector(undefined) }}
         changeLightKind={changeTemplateLightKind}
         place={id => setTemplatePlacement(previous => previous === id ? undefined : id)}
         removeLight={id => {
@@ -989,7 +991,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           svg.current?.focus()
           const point = coordinate(event.clientX, event.clientY)
           if (point.x < 0 || point.x > slideWidth || point.y < 0 || point.y > slideHeight) return
-          if (activeTemplateLight) return
+          if (inspector === 'template') { if (!activeTemplateLight) select(''); return }
           if (textMode) { insertTextAt(point); return }
           if (markMode) {
             if (annotationShape === 'point') startLabel(point)
@@ -1202,6 +1204,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
             event.stopPropagation()
             const point = coordinate(event.clientX, event.clientY)
             if (activeTemplateLight) { placeTemplateLight(point); return }
+            if (inspector === 'template') { select(''); return }
             if (textMode) { insertTextAt(point); return }
             if (markMode && annotationShape !== 'point') { beginRegion(event, point, item); return }
             select(item.id)
@@ -1297,7 +1300,9 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
           </g>}
           {templateLayout(page).map((row, index) => <g key={index}>
             {row.light && <image href={templateLightGraphic(row.light, gallery).data}
-              x=".40" y={row.y} width=".22" height={row.h * .88} preserveAspectRatio="xMidYMid meet"/>}
+              x={templateLightIconX} y={row.y} width=".22" height={row.h * .88} preserveAspectRatio="xMidYMid meet"/>}
+            {row.bullet && <text className="template-list-bullet" aria-hidden="true" x={templateBulletX}
+              y={row.y + row.font / 72} fontFamily="Arial, sans-serif" fontSize={row.font / 72} fill={'#' + row.color}>•</text>}
             <text x={row.x} y={row.y + row.font / 72} fontFamily="Arial, sans-serif" fontSize={row.font / 72} fill={'#' + row.color}>{row.text}</text>
           </g>)}
         </g>}
@@ -1364,7 +1369,7 @@ export function FrontEditor({ canvas, front, update, updatePage, title, terms, l
               event.stopPropagation()
               select(item.id)
               if ('type' in item || 'material' in item) {
-                setInspector('gallery')
+                setInspector(item.templateLightId && page.template ? 'template' : 'gallery')
                 setCreationMode(undefined)
                 setTool(undefined)
                 setMaterialId('')

@@ -54,6 +54,8 @@ export function rememberTemplate(template: BoothTemplate) {
   try { localStorage.setItem(key, JSON.stringify(template)) }
   catch { /* The canvas keeps its own saved copy. */ }
 }
+export const templateBulletX = .40
+export const templateLightIconX = .59
 export const templateImageFrame = { x: 5.85, y: .68, w: 7.02, h: 6.12 }
 export function templateLightCounts(page: FrontPage) {
   const counts = new Map<string, number>()
@@ -96,10 +98,10 @@ export function templateLayout(page: FrontPage) {
   ]
   const buildLines = (font: number) => rows.flatMap(row => {
     const light = 'light' in row ? row.light as LightKind : undefined
-    const x = light ? .70 : .40
+    const x = light ? .87 : .58
     const w = 5.55 - x
     return textBoxLines(row.text, { font, color: '#202731', fontFamily: 'Arial' }, w).map((text, index) => ({
-      text, color: row.color, light: index === 0 ? light : undefined, x, w,
+      text, bullet: index === 0 && Boolean(text.trim()), color: row.color, light: index === 0 ? light : undefined, x, w,
       h: (text ? 1.25 : .55) * font / 72, font,
     }))
   })

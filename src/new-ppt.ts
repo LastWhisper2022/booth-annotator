@@ -1,4 +1,4 @@
-import { templateLayout, templateLightGraphic } from './booth-template'
+import { templateBulletX, templateLightIconX, templateLayout, templateLightGraphic } from './booth-template'
 import { galleryWithBuiltIns } from './gallery-materials'
 import { rotateOffset } from './graphic-rotation'
 import { annotationLeader, areaBorderWidth, areaGlowStrength, areaIsFilled, areaTransparency, defaultAnnotationLine, roundedAreaRadius } from './annotation-geometry'
@@ -73,8 +73,10 @@ export async function createFront(title: string, front: Front, layouts: LayoutCa
         fill: { color: 'FFFFFF' }, line: { transparency: 100 } })
       for (const row of templateLayout(page)) {
         if (row.light) slide.addImage({ data: templateLightGraphic(row.light, gallery).data,
-          x: .40, y: row.y, w: .22, h: row.h * .88 })
-        if (row.text) slide.addText(row.text, { x: row.x, y: row.y, w: row.w, h: row.h,
+          x: templateLightIconX, y: row.y, w: .22, h: row.h * .88 })
+        if (row.text) slide.addText(row.text, { x: row.bullet ? templateBulletX : row.x, y: row.y,
+          w: row.w + (row.bullet ? row.x - templateBulletX : 0), h: row.h,
+          ...(row.bullet ? { bullet: { characterCode: '2022', indent: (row.x - templateBulletX) * 72 } } : {}),
           margin: 0, fontSize: row.font, color: row.color, valign: 'middle', wrap: false })
       }
     }
